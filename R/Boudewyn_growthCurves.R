@@ -61,11 +61,15 @@ b_m <- function(vol, bTable3){
 #' @param vol gross merchantable volume per hectare (\eqn{m^3/ha})
 #' @template bTable4
 #'
+#' @param lowerLimit `numeric` or `NULL` (default). Lower limit on the expansion factor; `NULL`
+#'   applies only the upper cap, as before. A limit of 1 keeps the non-merchantable (or sapling)
+#'   stemwood from becoming negative where the fitted factor falls below 1 at high volume.
+#'
 #' @return two-column matrix with columns corresponding to \eqn{b_n} and \eqn{b_{nm}}
 #'
 #' @importFrom data.table as.data.table
 #' @export
-nmfac <- function(eq1, vol, bTable4) {
+nmfac <- function(eq1, vol, bTable4, lowerLimit = NULL) {
 
   # Read Boudewyn parameters
   colExpect <- c("a", "b", "k", "cap", "volm")
@@ -84,6 +88,7 @@ nmfac <- function(eq1, vol, bTable4) {
   nmFac <- unique(bTable4$k) + (unique(bTable4$a) * eq1 ^ unique(bTable4$b))
   # caps on non-merch trees provided in table 4
   nmFac[which(nmFac > bTable4$cap)] <- unique(bTable4$cap)
+  if (!is.null(lowerLimit)) nmFac[which(nmFac < lowerLimit)] <- lowerLimit
   b_nm <- nmFac * eq1
   b_n <- b_nm - eq1
   return(cbind(b_n = b_n, b_nm = b_nm))
@@ -107,11 +112,15 @@ nmfac <- function(eq1, vol, bTable4) {
 #' @param vol gross merchantable volume per hectare (\eqn{m^3/ha})
 #' @template bTable5
 #'
+#' @param lowerLimit `numeric` or `NULL` (default). Lower limit on the expansion factor; `NULL`
+#'   applies only the upper cap, as before. A limit of 1 keeps the non-merchantable (or sapling)
+#'   stemwood from becoming negative where the fitted factor falls below 1 at high volume.
+#'
 #' @return stemwood biomass of sapling-sized trees (\eqn{b_s} in units \eqn{T/ha})
 #'
 #' @importFrom data.table as.data.table
 #' @export
-sapfac <- function(eq2, vol, bTable5){
+sapfac <- function(eq2, vol, bTable5, lowerLimit = NULL){
 
   # Read Boudewyn parameters
   colExpect <- c("a", "b", "k", "cap", "volm")
@@ -130,6 +139,7 @@ sapfac <- function(eq2, vol, bTable5){
   # caps on sapling fraction provided in bTable5
   sapFac <- unique(bTable5$k) + (unique(bTable5$a) * eq2[, 2] ^ unique(bTable5$b))
   sapFac[which(sapFac > bTable5$cap)] <- unique(bTable5$cap)
+  if (!is.null(lowerLimit)) sapFac[which(sapFac < lowerLimit)] <- lowerLimit
   b_snm <- sapFac * eq2[, 2]
   b_s <- b_snm - eq2[, 2]
   return(b_s)

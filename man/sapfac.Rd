@@ -4,7 +4,7 @@
 \alias{sapfac}
 \title{Expansion factor for sapling-sized trees}
 \usage{
-sapfac(eq2, vol, bTable5)
+sapfac(eq2, vol, bTable5, lowerLimit = NULL)
 }
 \arguments{
 \item{eq2}{two-column matrix giving stemwood biomass of non-merchantable trees
@@ -16,6 +16,10 @@ sapfac(eq2, vol, bTable5)
 
 \item{bTable5}{Boudewyn et al. (2007) stem wood biomass model parameters for sapling-sized trees.
 Available from \url{https://nfi.nfis.org/resources/biomass_models/appendix2_table5.csv}.}
+
+\item{lowerLimit}{\code{numeric} or \code{NULL} (default). Lower limit on the expansion factor; \code{NULL}
+applies only the upper cap, as before. A limit of 1 keeps the non-merchantable (or sapling)
+stemwood from becoming negative where the fitted factor falls below 1 at high volume.}
 }
 \value{
 stemwood biomass of sapling-sized trees (\eqn{b_s} in units \eqn{T/ha})
