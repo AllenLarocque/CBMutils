@@ -55,3 +55,87 @@ test_that("m3ToAGB is 0 at zero volume", {
   expect_equal(m3ToAGB(0, p), 0)
   expect_equal(m3ToAGB(c(0, 100), p)[1], 0)
 })
+
+test_that("AGBtoM3 returns the starting volume (round trip through m3ToAGB)", {
+
+  vol <- c(0.5, 5, 10, 15, 17, 20, 50, 100, 200, 400, 800)
+  for (sp in c(204, 1201)) {  # lodgepole pine, trembling aspen: forward curve monotone
+    p <- boudewynParamsM3(sp, "BC", 9, bParams)
+    res <- AGBtoM3(m3ToAGB(vol, p), p)
+    expect_s3_class(res, "data.table")
+    expect_named(res, c("AGB", "vol", "volMax", "lowConfidence"))
+    expect_equal(res$vol, vol, tolerance = 1e-6, info = paste("canfi_species", sp))
+    expect_equal(res$volMax, vol, tolerance = 1e-6, info = paste("canfi_species", sp))
+  }
+  # white spruce: round trip exact outside the range where forward biomass falls with volume
+  p <- boudewynParamsM3(105, "BC", 9, bParams)
+  v105 <- c(0.5, 5, 10, 50, 100, 200, 400, 800)
+  expect_equal(AGBtoM3(m3ToAGB(v105, p), p)$vol, v105, tolerance = 1e-6)
+})
+
+test_that("AGBtoM3 reports both ends where one biomass matches several volumes", {
+
+  # white spruce BC ecozone 9: forward biomass falls between about 13 and 21 m3/ha
+  p <- boudewynParamsM3(105, "BC", 9, bParams)
+  res <- AGBtoM3(m3ToAGB(17, p), p)
+  expect_lt(res$vol, 17)
+  expect_gt(res$volMax, 17)
+  expect_true(res$lowConfidence)
+  expect_equal(m3ToAGB(c(res$vol, res$volMax), p), rep(res$AGB, 2), tolerance = 1e-6)
+})
+
+test_that("AGBtoM3 returns the smallest volume where the forward curve is not monotone", {
+
+  # white spruce BC ecozone 9: forward AGB dips slightly between 13 and 21 m3/ha
+  p <- boudewynParamsM3(105, "BC", 9, bParams)
+  g <- seq(10, 25, by = 0.01)
+  a <- m3ToAGB(g, p)
+  iDrop <- which(diff(a) < 0)
+  skip_if(length(iDrop) == 0, "forward curve is monotone with these parameters")
+
+  # a biomass value reached on the rise, again after the dip
+  target <- (a[iDrop[1]] + min(a[iDrop[1]:length(a)])) / 2
+  firstVol <- g[which(a >= target)[1]]
+
+  res <- AGBtoM3(target, p)
+  expect_lte(res$vol, firstVol + 0.5)  # smallest root, to the 0.5 m3/ha grid resolution
+  expect_equal(m3ToAGB(res$vol, p), target, tolerance = 1e-6)
+})
+
+test_that("AGBtoM3 gives 0 at zero biomass and keeps input order", {
+
+  p <- boudewynParamsM3(204, "BC", 9, bParams)
+  expect_equal(AGBtoM3(0, p)$vol, 0)
+  res <- AGBtoM3(c(50, 0, 10), p)
+  expect_equal(nrow(res), 3L)
+  expect_equal(res$AGB, c(50, 0, 10))
+  expect_equal(res$vol[2], 0)
+  expect_gt(res$vol[1], res$vol[3])
+})
+
+test_that("AGBtoM3 gives NA with a warning above the maximum volume", {
+
+  p <- boudewynParamsM3(204, "BC", 9, bParams)
+  expect_warning(res <- AGBtoM3(c(100, 1e9), p, maxVol = 2000), "maxVol")
+  expect_true(is.na(res$vol[2]))
+  expect_false(is.na(res$vol[1]))
+})
+
+test_that("AGBtoM3 extends its search above 1000 m3/ha", {
+
+  p <- boudewynParamsM3(204, "BC", 9, bParams)
+  expect_equal(AGBtoM3(m3ToAGB(1500, p), p)$vol, 1500, tolerance = 1e-6)
+})
+
+test_that("AGBtoM3 flags volumes below the Table 7 minimum as low confidence", {
+
+  p <- boudewynParamsM3(204, "BC", 9, bParams)
+  res <- AGBtoM3(m3ToAGB(c(p$table7$vol_min / 2, 400), p), p)
+  expect_equal(res$lowConfidence, c(TRUE, FALSE))
+})
+
+test_that("AGBtoM3 prints no messages", {
+
+  p <- boudewynParamsM3(204, "BC", 9, bParams)
+  expect_no_message(AGBtoM3(c(5, 500), p))
+})
