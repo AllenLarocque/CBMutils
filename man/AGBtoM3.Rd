@@ -18,20 +18,22 @@ AGBtoM3(AGB, params, tol = 1e-08, maxVol = 1e+05, factorLowerLimit = 1)
 forward biomass for volumes up to \code{maxVol} gives \code{NA} with a warning.}
 
 \item{factorLowerLimit}{\code{numeric} or \code{NULL}. Lower limit on the expansion factors of equations 2
-and 3 (default 1: non-merchantable and sapling stemwood are never negative). Boudewyn et al.
-(2007) added limits on the factors "to protect against gross inflations and erroneous
-shrinking of biomass"; the NFI tables give only the upper caps, and \code{\link[=convertM3biom]{convertM3biom()}} applies
-only those. \code{NULL} reproduces \code{\link[=convertM3biom]{convertM3biom()}} exactly. The two differ only where the fitted
-factor falls below 1, i.e. at high volume for some species (e.g. subalpine fir and paper
-birch in BC ecozone 9, above about 130 m^3/ha), where without the limit biomass falls as
-volume rises.}
+and 3. The default, 1, follows Boudewyn et al. (2007), whose limits on the factors were added
+"to protect against gross inflations and erroneous shrinking of biomass" and are equal to the
+highest expected factor (the Table 4 and 5 caps) and 1.00. \code{\link[=convertM3biom]{convertM3biom()}} applies only the
+upper caps; \code{NULL} reproduces it exactly. The two differ wherever the fitted factor falls below
+1: in BC, forward biomass at the Table 3 \code{volm} differs by more than 1\% in 141 of 257
+parameter sets and by more than 5\% in 90 (e.g. subalpine fir and paper birch, ecozone 9,
+above about 130 \eqn{m^3/ha}, where without the limit biomass falls as volume rises).}
 }
 \value{
-\code{data.table} with columns \code{AGB} (the input), \code{vol} (smallest gross merchantable volume
-whose forward biomass equals \code{AGB}, \eqn{m^3/ha}; 0 where \code{AGB} is 0 or less), \code{volMax} (the
-largest such volume; equal to \code{vol} wherever the forward curve is monotone) and
-\code{lowConfidence} (\code{vol} below the Table 7 \code{vol_min}, or \code{volMax} more than 0.5 \eqn{m^3/ha}
-above \code{vol}), one row per \code{AGB}, in input order.
+\code{data.table}, one row per \code{AGB}, in input order, with columns \code{AGB} (the input); \code{vol}
+(smallest gross merchantable volume whose forward biomass equals \code{AGB}, \eqn{m^3/ha}; 0 where
+\code{AGB} is 0 or less; \code{NA} where \code{AGB} is \code{NA} or not reached); \code{volMax} (the largest such
+volume; equal to \code{vol} wherever the forward curve rises); \code{ambiguous} (\code{volMax} more than 0.5
+\eqn{m^3/ha} above \code{vol}); \code{lowConfidence} (\code{ambiguous}, or \code{vol} below the Table 7 \code{vol_min}
+or above the Table 3 \code{volm}, the largest volume the stemwood model was fitted on; \code{TRUE} for
+\code{AGB} of 0 or less, as 0 is below \code{vol_min}; \code{NA} where \code{vol} is \code{NA}).
 }
 \description{
 Exact numerical inverse of \code{\link[=m3ToAGB]{m3ToAGB()}}: for each total above ground biomass value, finds the
@@ -48,19 +50,24 @@ returns the starting volume. It does not use the biomass-keyed tables 6_tb and 7
 split a known biomass into components but do not separate merchantable from non-merchantable
 stemwood.
 
-The forward curve is not monotone everywhere: where the caps of equations 2 and 3 start to bind,
-or where the fitted non-merchantable factor falls below 1 at high volume, biomass can fall while
-volume rises, so one biomass value matches several volumes. \code{vol} is then the smallest and
-\code{volMax} the largest of them, and \code{lowConfidence} is set. The smallest is the conservative
-choice: it never overstates merchantable volume.
+The forward curve is not monotone everywhere. Just above the volume where the equation 2 cap
+stops binding, total stemwood can fall as volume rises (the fitted factor drops faster than
+merchantable stemwood grows); without the lower limit, factors below 1 at high volume do the
+same. One biomass value then matches several volumes: \code{vol} is the smallest, \code{volMax} the
+largest, and \code{ambiguous} is set. The gap can be large: in BC, 77 of 257 parameter sets have such
+a range, and for some (e.g. yellow-cedar, BC ecozone 12, whose forward biomass reaches 148 t/ha
+at 5 \eqn{m^3/ha}) \code{vol} and \code{volMax} differ by more than 100 \eqn{m^3/ha}. Biomass alone
+cannot decide there; a caller building yield curves should use stand age as well (e.g. by
+interpolating along age across the ambiguous range) rather than take \code{vol} blindly.
 
 Statistical note: the forward models were fitted with biomass as the response, and inverting a
 fitted regression does not in general give the expected volume for a given biomass (the
-calibration problem). For these near-linear power models the bias is small for mean volumes
-of many stands in simulations with the current NFI parameters, but individual stands are not
-covered by that result: their volumes carry the forward models' residual uncertainty, which is
-largest at low volume. When the biomass is itself simulated (e.g. by LandR) rather than
-measured, the exact inverse is the conversion that stays consistent with the forward chain.
+calibration problem). Equation 1 is a power model with an exponent close to 1, for which this
+bias is small for the mean volume of many stands (a simulation outside this package, on four
+parameter sets, put it under 1\%); it does not cover individual stands, whose volumes carry the
+forward models' residual uncertainty (largest at low volume), nor the ambiguous ranges above.
+When the biomass is itself simulated (e.g. by LandR) rather than measured, the exact inverse is
+the conversion that stays consistent with the forward chain.
 
 Method: the forward curve is evaluated on a grid (0 to 1000 \eqn{m^3/ha} by 0.1, the Table 7
 breakpoints, the exact upper end, and each local extremum refined with \code{\link[stats:optimize]{stats::optimize()}});
@@ -71,7 +78,11 @@ the last crossing; bisection on \code{\link[=m3ToAGB]{m3ToAGB()}} then locates e
 largest volume within the searched range.
 
 Volumes below the Table 7 minimum volume (\code{vol_min}), where the proportions are held constant,
-are extrapolations and are also flagged in \code{lowConfidence}.
+and above the Table 3 \code{volm}, are extrapolations and are also flagged in \code{lowConfidence}.
+
+Cost: each call evaluates the forward chain on a grid and bisects (about 0.3 to 0.7 s per call,
+nearly independent of the number of \code{AGB} values); call it once per parameter set with all
+biomass values, not once per value.
 }
 \references{
 Boudewyn, P., Song, X., Magnussen, S., & Gillis, M. D. (2007). Model-based, volume-to-biomass

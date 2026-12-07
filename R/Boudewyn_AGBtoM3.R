@@ -25,7 +25,8 @@
 #' @importFrom data.table as.data.table
 boudewynParamsM3 <- function(canfi_species, juris_id, ecozone, bTables) {
 
-  stopifnot(length(canfi_species) == 1, length(juris_id) == 1, length(ecozone) == 1)
+  stopifnot(length(canfi_species) == 1, length(juris_id) == 1, length(ecozone) == 1,
+            !is.na(canfi_species), !is.na(juris_id), !is.na(ecozone))
   tblNames <- c("table3", "table4", "table5", "table6", "table7")
   if (!all(tblNames %in% names(bTables))) stop(
     "bTables must have elements: ", paste(shQuote(tblNames), collapse = ", "))
@@ -35,7 +36,7 @@ boudewynParamsM3 <- function(canfi_species, juris_id, ecozone, bTables) {
   key <- paste0("canfi_species ", canfi_species, ", juris_id ", juris_id, ", ecozone ", ecozone)
   pick <- function(tbl, name) {
     df <- as.data.frame(tbl)
-    row <- df[df$canfi_species == canfi_species & df$juris_id == juris_id & df$ecozone == ecozone, , drop = FALSE]
+    row <- df[which(df$canfi_species == canfi_species & df$juris_id == juris_id & df$ecozone == ecozone), , drop = FALSE]
     if (nrow(row) == 0) stop("No Boudewyn ", sub("table", "Table ", name), " parameters for ", key)
     as.data.table(row[1, , drop = FALSE])
   }
@@ -47,7 +48,7 @@ boudewynParamsM3 <- function(canfi_species, juris_id, ecozone, bTables) {
                    YK = "NT", YT = "NT", NU = "NT", NS = "NB")
   juris5 <- if (!juris_id %in% t5$juris_id && juris_id %in% names(substitute5)) substitute5[[juris_id]] else juris_id
   genus5 <- out$table3$genus
-  row5 <- t5[t5$genus == genus5 & t5$juris_id == juris5 & t5$ecozone == ecozone, , drop = FALSE]
+  row5 <- t5[which(t5$genus == genus5 & t5$juris_id == juris5 & t5$ecozone == ecozone), , drop = FALSE]
   if (nrow(row5) == 0) stop("No Boudewyn Table 5 parameters for genus ", genus5,
                             ", juris_id ", juris5, ", ecozone ", ecozone)
   out$table5 <- as.data.table(row5[1, , drop = FALSE])
@@ -71,19 +72,21 @@ boudewynParamsM3 <- function(canfi_species, juris_id, ecozone, bTables) {
 #' @param vol `numeric` gross merchantable volume per hectare (\eqn{m^3/ha}; net in BC).
 #' @param params `list` of parameter rows from [boudewynParamsM3()].
 #' @param factorLowerLimit `numeric` or `NULL`. Lower limit on the expansion factors of equations 2
-#'   and 3 (default 1: non-merchantable and sapling stemwood are never negative). Boudewyn et al.
-#'   (2007) added limits on the factors "to protect against gross inflations and erroneous
-#'   shrinking of biomass"; the NFI tables give only the upper caps, and [convertM3biom()] applies
-#'   only those. `NULL` reproduces [convertM3biom()] exactly. The two differ only where the fitted
-#'   factor falls below 1, i.e. at high volume for some species (e.g. subalpine fir and paper
-#'   birch in BC ecozone 9, above about 130 m^3/ha), where without the limit biomass falls as
-#'   volume rises.
+#'   and 3. The default, 1, follows Boudewyn et al. (2007), whose limits on the factors were added
+#'   "to protect against gross inflations and erroneous shrinking of biomass" and are equal to the
+#'   highest expected factor (the Table 4 and 5 caps) and 1.00. [convertM3biom()] applies only the
+#'   upper caps; `NULL` reproduces it exactly. The two differ wherever the fitted factor falls below
+#'   1: in BC, forward biomass at the Table 3 `volm` differs by more than 1% in 141 of 257
+#'   parameter sets and by more than 5% in 90 (e.g. subalpine fir and paper birch, ecozone 9,
+#'   above about 130 \eqn{m^3/ha}, where without the limit biomass falls as volume rises).
 #'
-#' @return `numeric` total above ground biomass (\eqn{T/ha}), one per `vol`; 0 where `vol` is 0,
-#'   `NA` where `vol` is `NA`.
+#' @return `numeric` total above ground biomass (\eqn{T/ha}), one per `vol`; 0 where `vol` is 0
+#'   or less, `NA` where `vol` is `NA`.
 #'
 #' @export
 m3ToAGB <- function(vol, params, factorLowerLimit = 1) {
+
+  .checkFactorLowerLimit(factorLowerLimit)
 
   out <- numeric(length(vol))
   out[is.na(vol)] <- NA_real_
@@ -117,19 +120,24 @@ m3ToAGB <- function(vol, params, factorLowerLimit = 1) {
 #' split a known biomass into components but do not separate merchantable from non-merchantable
 #' stemwood.
 #'
-#' The forward curve is not monotone everywhere: where the caps of equations 2 and 3 start to bind,
-#' or where the fitted non-merchantable factor falls below 1 at high volume, biomass can fall while
-#' volume rises, so one biomass value matches several volumes. `vol` is then the smallest and
-#' `volMax` the largest of them, and `lowConfidence` is set. The smallest is the conservative
-#' choice: it never overstates merchantable volume.
+#' The forward curve is not monotone everywhere. Just above the volume where the equation 2 cap
+#' stops binding, total stemwood can fall as volume rises (the fitted factor drops faster than
+#' merchantable stemwood grows); without the lower limit, factors below 1 at high volume do the
+#' same. One biomass value then matches several volumes: `vol` is the smallest, `volMax` the
+#' largest, and `ambiguous` is set. The gap can be large: in BC, 77 of 257 parameter sets have such
+#' a range, and for some (e.g. yellow-cedar, BC ecozone 12, whose forward biomass reaches 148 t/ha
+#' at 5 \eqn{m^3/ha}) `vol` and `volMax` differ by more than 100 \eqn{m^3/ha}. Biomass alone
+#' cannot decide there; a caller building yield curves should use stand age as well (e.g. by
+#' interpolating along age across the ambiguous range) rather than take `vol` blindly.
 #'
 #' Statistical note: the forward models were fitted with biomass as the response, and inverting a
 #' fitted regression does not in general give the expected volume for a given biomass (the
-#' calibration problem). For these near-linear power models the bias is small for mean volumes
-#' of many stands in simulations with the current NFI parameters, but individual stands are not
-#' covered by that result: their volumes carry the forward models' residual uncertainty, which is
-#' largest at low volume. When the biomass is itself simulated (e.g. by LandR) rather than
-#' measured, the exact inverse is the conversion that stays consistent with the forward chain.
+#' calibration problem). Equation 1 is a power model with an exponent close to 1, for which this
+#' bias is small for the mean volume of many stands (a simulation outside this package, on four
+#' parameter sets, put it under 1%); it does not cover individual stands, whose volumes carry the
+#' forward models' residual uncertainty (largest at low volume), nor the ambiguous ranges above.
+#' When the biomass is itself simulated (e.g. by LandR) rather than measured, the exact inverse is
+#' the conversion that stays consistent with the forward chain.
 #'
 #' Method: the forward curve is evaluated on a grid (0 to 1000 \eqn{m^3/ha} by 0.1, the Table 7
 #' breakpoints, the exact upper end, and each local extremum refined with [stats::optimize()]);
@@ -140,7 +148,11 @@ m3ToAGB <- function(vol, params, factorLowerLimit = 1) {
 #' largest volume within the searched range.
 #'
 #' Volumes below the Table 7 minimum volume (`vol_min`), where the proportions are held constant,
-#' are extrapolations and are also flagged in `lowConfidence`.
+#' and above the Table 3 `volm`, are extrapolations and are also flagged in `lowConfidence`.
+#'
+#' Cost: each call evaluates the forward chain on a grid and bisects (about 0.3 to 0.7 s per call,
+#' nearly independent of the number of `AGB` values); call it once per parameter set with all
+#' biomass values, not once per value.
 #'
 #' @inherit boudewynParamsM3 references
 #'
@@ -151,11 +163,13 @@ m3ToAGB <- function(vol, params, factorLowerLimit = 1) {
 #' @param maxVol `numeric` largest volume searched (\eqn{m^3/ha}); biomass above the largest
 #'   forward biomass for volumes up to `maxVol` gives `NA` with a warning.
 #'
-#' @return `data.table` with columns `AGB` (the input), `vol` (smallest gross merchantable volume
-#'   whose forward biomass equals `AGB`, \eqn{m^3/ha}; 0 where `AGB` is 0 or less), `volMax` (the
-#'   largest such volume; equal to `vol` wherever the forward curve is monotone) and
-#'   `lowConfidence` (`vol` below the Table 7 `vol_min`, or `volMax` more than 0.5 \eqn{m^3/ha}
-#'   above `vol`), one row per `AGB`, in input order.
+#' @return `data.table`, one row per `AGB`, in input order, with columns `AGB` (the input); `vol`
+#'   (smallest gross merchantable volume whose forward biomass equals `AGB`, \eqn{m^3/ha}; 0 where
+#'   `AGB` is 0 or less; `NA` where `AGB` is `NA` or not reached); `volMax` (the largest such
+#'   volume; equal to `vol` wherever the forward curve rises); `ambiguous` (`volMax` more than 0.5
+#'   \eqn{m^3/ha} above `vol`); `lowConfidence` (`ambiguous`, or `vol` below the Table 7 `vol_min`
+#'   or above the Table 3 `volm`, the largest volume the stemwood model was fitted on; `TRUE` for
+#'   `AGB` of 0 or less, as 0 is below `vol_min`; `NA` where `vol` is `NA`).
 #'
 #' @export
 #' @importFrom data.table data.table
@@ -164,6 +178,7 @@ AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5, factorLowerLimit = 1)
 
   stopifnot(is.numeric(tol), length(tol) == 1, tol > 0,
             is.numeric(maxVol), length(maxVol) == 1, is.finite(maxVol), maxVol > 0)
+  .checkFactorLowerLimit(factorLowerLimit)
 
   vol <- volMax <- numeric(length(AGB))
   vol[is.na(AGB)] <- volMax[is.na(AGB)] <- NA_real_
@@ -185,11 +200,11 @@ AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5, factorLowerLimit = 1)
 
     ok <- which(!tooBig)
     if (length(ok) > 0) {
-      t <- target[ok]
+      tg <- target[ok]
 
-      # bisection between g[lo] and g[hi] for the crossing of target t. Ascending: m3ToAGB(lo) < t
-      # <= m3ToAGB(hi), returns the smallest volume reaching t; descending: m3ToAGB(lo) >= t >
-      # m3ToAGB(hi), returns the largest volume still reaching t.
+      # bisection between lo and hi for the crossing of target tt. Ascending: m3ToAGB(lo) < tt
+      # <= m3ToAGB(hi), returns the smallest volume reaching tt; descending: m3ToAGB(lo) >= tt >
+      # m3ToAGB(hi), returns the largest volume still reaching tt.
       bisect <- function(lo, hi, tt, ascending) {
         for (iter in seq_len(200)) {
           if (all(hi - lo <= tol * pmax(1, hi))) break
@@ -201,29 +216,31 @@ AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5, factorLowerLimit = 1)
         if (ascending) hi else lo
       }
 
-      # smallest volume: first grid point where the running maximum reaches t; f[1] = 0 < t
-      i <- findInterval(t, cummax(f), left.open = TRUE) + 1L
-      vol[todo[ok]] <- bisect(g[i - 1L], g[i], t, ascending = TRUE)
+      # smallest volume: first grid point where the running maximum reaches tg; f[1] = 0 < tg
+      i <- findInterval(tg, cummax(f), left.open = TRUE) + 1L
+      vol[todo[ok]] <- bisect(g[i - 1L], g[i], tg, ascending = TRUE)
 
-      # largest volume: last grid point J with f >= t (suffix maximum). If J < n the curve crosses t
-      # downwards in [g[J], g[J + 1]]; if J == n, the last upward crossing is after the last grid
-      # point K with f < t (suffix minimum)
-      J <- findInterval(-t, -rev(cummax(rev(f))))       # suffix max is non-increasing
-      vm <- numeric(length(t))
+      # largest volume: last grid point J with f >= tg (suffix maximum). If J < n the curve crosses
+      # tg downwards in [g[J], g[J + 1]]; if J == n, f[n] >= tg and the last upward crossing is in
+      # [g[K], g[K + 1]], K the last grid point with f < tg (suffix minimum; 1 <= K < n as f[1] = 0)
+      J <- findInterval(-tg, -rev(cummax(rev(f))))       # suffix max is non-increasing
+      vm <- numeric(length(tg))
       dn <- J < n
-      if (any(dn)) vm[dn] <- bisect(g[J[dn]], g[J[dn] + 1L], t[dn], ascending = FALSE)
+      if (any(dn)) vm[dn] <- bisect(g[J[dn]], g[J[dn] + 1L], tg[dn], ascending = FALSE)
       if (any(!dn)) {
-        K <- findInterval(t[!dn], rev(cummin(rev(f))), left.open = TRUE)  # suffix min non-decreasing
-        vm[!dn] <- ifelse(f[n] == t[!dn] & K == n, g[n],
-                          bisect(g[pmax(K, 1L)], g[pmin(K + 1L, n)], t[!dn], ascending = TRUE))
+        K <- findInterval(tg[!dn], rev(cummin(rev(f))), left.open = TRUE)  # suffix min non-decreasing
+        vm[!dn] <- bisect(g[K], g[K + 1L], tg[!dn], ascending = TRUE)
       }
+      # one root: skip the duplicate (identical brackets give identical results)
       volMax[todo[ok]] <- vm
     }
     vol[todo[tooBig]] <- volMax[todo[tooBig]] <- NA_real_
   }
 
-  data.table(AGB = AGB, vol = vol, volMax = volMax,
-             lowConfidence = vol < params$table7$vol_min | volMax - vol > 0.5)
+  ambiguous <- volMax - vol > 0.5
+  aboveData <- if (is.na(params$table3$volm)) FALSE else vol > params$table3$volm
+  data.table(AGB = AGB, vol = vol, volMax = volMax, ambiguous = ambiguous,
+             lowConfidence = vol < params$table7$vol_min | ambiguous | aboveData)
 }
 
 # Volume grid for AGBtoM3(): 0 to `upper` by 0.1 m3/ha, the exact upper end, the Table 7
@@ -246,4 +263,10 @@ AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5, factorLowerLimit = 1)
     f <- m3ToAGB(g, params, factorLowerLimit)
   }
   list(g = g, f = f)
+}
+
+.checkFactorLowerLimit <- function(x) {
+  if (!is.null(x) && !(is.numeric(x) && length(x) == 1 && is.finite(x))) stop(
+    "factorLowerLimit must be NULL or a single finite number")
+  invisible(x)
 }

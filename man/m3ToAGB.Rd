@@ -12,17 +12,17 @@ m3ToAGB(vol, params, factorLowerLimit = 1)
 \item{params}{\code{list} of parameter rows from \code{\link[=boudewynParamsM3]{boudewynParamsM3()}}.}
 
 \item{factorLowerLimit}{\code{numeric} or \code{NULL}. Lower limit on the expansion factors of equations 2
-and 3 (default 1: non-merchantable and sapling stemwood are never negative). Boudewyn et al.
-(2007) added limits on the factors "to protect against gross inflations and erroneous
-shrinking of biomass"; the NFI tables give only the upper caps, and \code{\link[=convertM3biom]{convertM3biom()}} applies
-only those. \code{NULL} reproduces \code{\link[=convertM3biom]{convertM3biom()}} exactly. The two differ only where the fitted
-factor falls below 1, i.e. at high volume for some species (e.g. subalpine fir and paper
-birch in BC ecozone 9, above about 130 m^3/ha), where without the limit biomass falls as
-volume rises.}
+and 3. The default, 1, follows Boudewyn et al. (2007), whose limits on the factors were added
+"to protect against gross inflations and erroneous shrinking of biomass" and are equal to the
+highest expected factor (the Table 4 and 5 caps) and 1.00. \code{\link[=convertM3biom]{convertM3biom()}} applies only the
+upper caps; \code{NULL} reproduces it exactly. The two differ wherever the fitted factor falls below
+1: in BC, forward biomass at the Table 3 \code{volm} differs by more than 1\% in 141 of 257
+parameter sets and by more than 5\% in 90 (e.g. subalpine fir and paper birch, ecozone 9,
+above about 130 \eqn{m^3/ha}, where without the limit biomass falls as volume rises).}
 }
 \value{
-\code{numeric} total above ground biomass (\eqn{T/ha}), one per \code{vol}; 0 where \code{vol} is 0,
-\code{NA} where \code{vol} is \code{NA}.
+\code{numeric} total above ground biomass (\eqn{T/ha}), one per \code{vol}; 0 where \code{vol} is 0
+or less, \code{NA} where \code{vol} is \code{NA}.
 }
 \description{
 Applies the volume-to-biomass chain of Boudewyn et al. (2007) (figure 3): equation 1 (Table 3)
