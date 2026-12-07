@@ -4,7 +4,7 @@
 \alias{nmfac}
 \title{Expansion factor for non-merchantable live tree biomass}
 \usage{
-nmfac(eq1, vol, bTable4)
+nmfac(eq1, vol, bTable4, lowerLimit = NULL)
 }
 \arguments{
 \item{eq1}{stemwood biomass of merchantable trees (\eqn{T/ha}) from equation 1 of
@@ -14,6 +14,10 @@ Boudewyn et al. (2007) (i.e., the result of \code{\link{b_m}}).}
 
 \item{bTable4}{Boudewyn et al. (2007) stem wood biomass model parameters for nonmerchantable-sized trees.
 Available from \url{https://nfi.nfis.org/resources/biomass_models/appendix2_table4.csv}.}
+
+\item{lowerLimit}{\code{numeric} or \code{NULL} (default). Lower limit on the expansion factor; \code{NULL}
+applies only the upper cap, as before. A limit of 1 keeps the non-merchantable (or sapling)
+stemwood from becoming negative where the fitted factor falls below 1 at high volume.}
 }
 \value{
 two-column matrix with columns corresponding to \eqn{b_n} and \eqn{b_{nm}}

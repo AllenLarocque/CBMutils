@@ -4,12 +4,21 @@
 \alias{m3ToAGB}
 \title{Total above ground biomass from gross merchantable volume}
 \usage{
-m3ToAGB(vol, params)
+m3ToAGB(vol, params, factorLowerLimit = 1)
 }
 \arguments{
 \item{vol}{\code{numeric} gross merchantable volume per hectare (\eqn{m^3/ha}; net in BC).}
 
 \item{params}{\code{list} of parameter rows from \code{\link[=boudewynParamsM3]{boudewynParamsM3()}}.}
+
+\item{factorLowerLimit}{\code{numeric} or \code{NULL}. Lower limit on the expansion factors of equations 2
+and 3 (default 1: non-merchantable and sapling stemwood are never negative). Boudewyn et al.
+(2007) added limits on the factors "to protect against gross inflations and erroneous
+shrinking of biomass"; the NFI tables give only the upper caps, and \code{\link[=convertM3biom]{convertM3biom()}} applies
+only those. \code{NULL} reproduces \code{\link[=convertM3biom]{convertM3biom()}} exactly. The two differ only where the fitted
+factor falls below 1, i.e. at high volume for some species (e.g. subalpine fir and paper
+birch in BC ecozone 9, above about 130 m^3/ha), where without the limit biomass falls as
+volume rises.}
 }
 \value{
 \code{numeric} total above ground biomass (\eqn{T/ha}), one per \code{vol}; 0 where \code{vol} is 0,

@@ -4,7 +4,7 @@
 \alias{AGBtoM3}
 \title{Gross merchantable volume from total above ground biomass}
 \usage{
-AGBtoM3(AGB, params, tol = 1e-08, maxVol = 1e+05)
+AGBtoM3(AGB, params, tol = 1e-08, maxVol = 1e+05, factorLowerLimit = 1)
 }
 \arguments{
 \item{AGB}{\code{numeric} total above ground biomass (\eqn{T/ha}); LandR biomass in
@@ -16,6 +16,15 @@ AGBtoM3(AGB, params, tol = 1e-08, maxVol = 1e+05)
 
 \item{maxVol}{\code{numeric} largest volume searched (\eqn{m^3/ha}); biomass above the largest
 forward biomass for volumes up to \code{maxVol} gives \code{NA} with a warning.}
+
+\item{factorLowerLimit}{\code{numeric} or \code{NULL}. Lower limit on the expansion factors of equations 2
+and 3 (default 1: non-merchantable and sapling stemwood are never negative). Boudewyn et al.
+(2007) added limits on the factors "to protect against gross inflations and erroneous
+shrinking of biomass"; the NFI tables give only the upper caps, and \code{\link[=convertM3biom]{convertM3biom()}} applies
+only those. \code{NULL} reproduces \code{\link[=convertM3biom]{convertM3biom()}} exactly. The two differ only where the fitted
+factor falls below 1, i.e. at high volume for some species (e.g. subalpine fir and paper
+birch in BC ecozone 9, above about 130 m^3/ha), where without the limit biomass falls as
+volume rises.}
 }
 \value{
 \code{data.table} with columns \code{AGB} (the input), \code{vol} (smallest gross merchantable volume
@@ -33,8 +42,8 @@ Boudewyn et al. (2007) equals it.
 Boudewyn et al. (2007) give models in one direction only, from merchantable volume to biomass.
 This function inverts the \emph{same} chain (equations 1 to 3 with Tables 3 to 5, and the
 volume-keyed proportions of equations 4 to 7 with Tables 6 and 7), as implemented in
-\code{\link[=m3ToAGB]{m3ToAGB()}} and \code{\link[=convertM3biom]{convertM3biom()}}, so the result is consistent with the forward conversion used
-for CBM-CFS3. Wherever the forward curve is monotone, converting a volume to biomass and back
+\code{\link[=m3ToAGB]{m3ToAGB()}} (identical to \code{\link[=convertM3biom]{convertM3biom()}} with \code{factorLowerLimit = NULL}), so the result is
+consistent with the forward conversion used for CBM-CFS3. Wherever the forward curve is monotone, converting a volume to biomass and back
 returns the starting volume. It does not use the biomass-keyed tables 6_tb and 7_tb, which
 split a known biomass into components but do not separate merchantable from non-merchantable
 stemwood.

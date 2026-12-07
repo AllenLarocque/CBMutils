@@ -35,18 +35,52 @@ test_that("m3ToAGB matches the 2026-12-06 round-trip check value", {
 
 test_that("m3ToAGB equals the composition of the Boudewyn primitives", {
 
-  p   <- boudewynParamsM3(204, "BC", 9, bParams)
   vol <- c(1, 10, 50, 200, 600)
+  for (sp in c(204, 304)) {  # 304 (subalpine fir): eq. 2 factor falls below 1 above ~131 m3/ha
+    p <- boudewynParamsM3(sp, "BC", 9, bParams)
+    for (ll in list(NULL, 1)) {
+      suppressMessages({
+        eq1   <- b_m(vol, bTable3 = p$table3)
+        eq2   <- nmfac(eq1, vol, bTable4 = p$table4, lowerLimit = ll)
+        eq3   <- sapfac(eq2, vol, bTable5 = p$table5, lowerLimit = ll)
+        pstem <- biomProp(vol, type = "volume", bTable6 = p$table6, bTable7 = p$table7)[, "pstem"]
+      })
+      expected <- (eq1 + eq2[, "b_n"] + eq3) / pstem
+      expect_equal(m3ToAGB(vol, p, factorLowerLimit = ll), unname(expected), tolerance = 1e-10,
+                   info = paste(sp, if (is.null(ll)) "no limit" else "limit 1"))
+    }
+  }
+})
 
+test_that("nmfac and sapfac keep their behaviour unless lowerLimit is given", {
+
+  p   <- boudewynParamsM3(304, "BC", 9, bParams)
+  vol <- c(10, 200, 400)
   suppressMessages({
-    eq1   <- b_m(vol, bTable3 = p$table3)
-    eq2   <- nmfac(eq1, vol, bTable4 = p$table4)
-    eq3   <- sapfac(eq2, vol, bTable5 = p$table5)
-    pstem <- biomProp(vol, type = "volume", bTable6 = p$table6, bTable7 = p$table7)[, "pstem"]
+    eq1 <- b_m(vol, bTable3 = p$table3)
+    f0  <- nmfac(eq1, vol, bTable4 = p$table4)
+    f1  <- nmfac(eq1, vol, bTable4 = p$table4, lowerLimit = 1)
   })
-  expected <- (eq1 + eq2[, "b_n"] + eq3) / pstem
+  expect_true(any(f0[, "b_n"] < 0))          # factor below 1: negative non-merchantable stemwood
+  expect_true(all(f1[, "b_n"] >= 0))
+  expect_equal(f0[1, ], f1[1, ])            # unchanged where the factor is above 1
+})
 
-  expect_equal(m3ToAGB(vol, p), unname(expected), tolerance = 1e-10)
+test_that("with the default lower limit, forward biomass keeps rising at high volume", {
+
+  p <- boudewynParamsM3(304, "BC", 9, bParams)   # subalpine fir
+  v <- seq(140, 600, by = 1)
+  expect_true(all(diff(m3ToAGB(v, p)) > 0))
+  expect_true(any(diff(m3ToAGB(v, p, factorLowerLimit = NULL)) < 0))
+})
+
+test_that("AGBtoM3 reaches mature paper birch biomass with the default lower limit", {
+
+  p <- boudewynParamsM3(1303, "BC", 9, bParams)  # forward biomass peaks at ~123 t/ha without the limit
+  res <- AGBtoM3(127.9, p)
+  expect_false(is.na(res$vol))
+  expect_equal(m3ToAGB(res$vol, p), 127.9, tolerance = 1e-6)
+  expect_warning(AGBtoM3(127.9, p, factorLowerLimit = NULL, maxVol = 2000), "maxVol")
 })
 
 test_that("m3ToAGB is 0 at zero volume", {

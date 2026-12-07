@@ -70,12 +70,20 @@ boudewynParamsM3 <- function(canfi_species, juris_id, ecozone, bTables) {
 #'
 #' @param vol `numeric` gross merchantable volume per hectare (\eqn{m^3/ha}; net in BC).
 #' @param params `list` of parameter rows from [boudewynParamsM3()].
+#' @param factorLowerLimit `numeric` or `NULL`. Lower limit on the expansion factors of equations 2
+#'   and 3 (default 1: non-merchantable and sapling stemwood are never negative). Boudewyn et al.
+#'   (2007) added limits on the factors "to protect against gross inflations and erroneous
+#'   shrinking of biomass"; the NFI tables give only the upper caps, and [convertM3biom()] applies
+#'   only those. `NULL` reproduces [convertM3biom()] exactly. The two differ only where the fitted
+#'   factor falls below 1, i.e. at high volume for some species (e.g. subalpine fir and paper
+#'   birch in BC ecozone 9, above about 130 m^3/ha), where without the limit biomass falls as
+#'   volume rises.
 #'
 #' @return `numeric` total above ground biomass (\eqn{T/ha}), one per `vol`; 0 where `vol` is 0,
 #'   `NA` where `vol` is `NA`.
 #'
 #' @export
-m3ToAGB <- function(vol, params) {
+m3ToAGB <- function(vol, params, factorLowerLimit = 1) {
 
   out <- numeric(length(vol))
   out[is.na(vol)] <- NA_real_
@@ -84,8 +92,8 @@ m3ToAGB <- function(vol, params) {
     v <- vol[pos]
     suppressMessages({
       eq1   <- b_m(v, bTable3 = params$table3)
-      eq2   <- nmfac(eq1, v, bTable4 = params$table4)
-      eq3   <- sapfac(eq2, v, bTable5 = params$table5)
+      eq2   <- nmfac(eq1, v, bTable4 = params$table4, lowerLimit = factorLowerLimit)
+      eq3   <- sapfac(eq2, v, bTable5 = params$table5, lowerLimit = factorLowerLimit)
       pstem <- biomProp(v, type = "volume", bTable6 = params$table6, bTable7 = params$table7)[, "pstem"]
     })
     out[pos] <- unname((eq1 + eq2[, "b_n"] + eq3) / pstem)
@@ -103,8 +111,8 @@ m3ToAGB <- function(vol, params) {
 #' Boudewyn et al. (2007) give models in one direction only, from merchantable volume to biomass.
 #' This function inverts the *same* chain (equations 1 to 3 with Tables 3 to 5, and the
 #' volume-keyed proportions of equations 4 to 7 with Tables 6 and 7), as implemented in
-#' [m3ToAGB()] and [convertM3biom()], so the result is consistent with the forward conversion used
-#' for CBM-CFS3. Wherever the forward curve is monotone, converting a volume to biomass and back
+#' [m3ToAGB()] (identical to [convertM3biom()] with `factorLowerLimit = NULL`), so the result is
+#' consistent with the forward conversion used for CBM-CFS3. Wherever the forward curve is monotone, converting a volume to biomass and back
 #' returns the starting volume. It does not use the biomass-keyed tables 6_tb and 7_tb, which
 #' split a known biomass into components but do not separate merchantable from non-merchantable
 #' stemwood.
@@ -152,7 +160,7 @@ m3ToAGB <- function(vol, params) {
 #' @export
 #' @importFrom data.table data.table
 #' @importFrom stats optimize
-AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5) {
+AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5, factorLowerLimit = 1) {
 
   stopifnot(is.numeric(tol), length(tol) == 1, tol > 0,
             is.numeric(maxVol), length(maxVol) == 1, is.finite(maxVol), maxVol > 0)
@@ -165,7 +173,7 @@ AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5) {
     target <- AGB[todo]
     upper <- min(1000, maxVol)
     repeat {
-      gv <- .AGBtoM3grid(params, upper)
+      gv <- .AGBtoM3grid(params, upper, factorLowerLimit)
       if (max(target) <= max(gv$f) || upper >= maxVol) break
       upper <- min(upper * 2, maxVol)
     }
@@ -186,7 +194,7 @@ AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5) {
         for (iter in seq_len(200)) {
           if (all(hi - lo <= tol * pmax(1, hi))) break
           mid <- (lo + hi) / 2
-          reach <- m3ToAGB(mid, params) >= tt
+          reach <- m3ToAGB(mid, params, factorLowerLimit) >= tt
           if (ascending) { hi[reach] <- mid[reach]; lo[!reach] <- mid[!reach] }
           else           { lo[reach] <- mid[reach]; hi[!reach] <- mid[!reach] }
         }
@@ -222,20 +230,20 @@ AGBtoM3 <- function(AGB, params, tol = 1e-8, maxVol = 1e5) {
 # vol_min / vol_max breakpoints, and every local extremum of the forward curve refined with
 # optimize(), so that between neighbouring grid points the forward curve is (to the refinement
 # tolerance) monotone and no crossing is missed.
-.AGBtoM3grid <- function(params, upper) {
+.AGBtoM3grid <- function(params, upper, factorLowerLimit) {
   g <- sort(unique(c(seq(0, upper, by = 0.1), upper,
                      params$table7$vol_min, params$table7$vol_max)))
   g <- g[g >= 0 & g <= upper]
-  f <- m3ToAGB(g, params)
+  f <- m3ToAGB(g, params, factorLowerLimit)
   d <- sign(diff(f))
   ext <- which(d[-1] != d[-length(d)] & d[-1] != 0 & d[-length(d)] != 0) + 1L   # interior extrema
   if (length(ext) > 0) {
     xs <- vapply(ext, function(k) {
-      optimize(function(v) m3ToAGB(v, params), interval = g[c(k - 1L, k + 1L)],
+      optimize(function(v) m3ToAGB(v, params, factorLowerLimit), interval = g[c(k - 1L, k + 1L)],
                maximum = d[k - 1L] > 0, tol = 1e-9)[[1]]
     }, numeric(1))
     g <- sort(unique(c(g, xs)))
-    f <- m3ToAGB(g, params)
+    f <- m3ToAGB(g, params, factorLowerLimit)
   }
   list(g = g, f = f)
 }
