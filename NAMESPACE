@@ -138,6 +138,7 @@ importFrom(stats,
   approx,
   as.formula,
   na.omit,
+  optimize,
   predict,
   runif
 )

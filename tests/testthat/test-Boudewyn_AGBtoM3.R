@@ -139,3 +139,70 @@ test_that("AGBtoM3 prints no messages", {
   p <- boudewynParamsM3(204, "BC", 9, bParams)
   expect_no_message(AGBtoM3(c(5, 500), p))
 })
+
+# independent reference: all roots of m3ToAGB(v) = target on a fine grid, refined with uniroot()
+allRoots <- function(target, p, upper = 1000, step = 0.001) {
+  g <- seq(0, upper, by = step)
+  s <- m3ToAGB(g, p) - target
+  j <- which(s[-length(s)] * s[-1] <= 0)
+  vapply(j, function(k) if (s[k] == 0) g[k] else if (s[k + 1] == 0) g[k + 1] else
+    uniroot(function(v) m3ToAGB(v, p) - target, g[c(k, k + 1)], tol = 1e-10)$root, numeric(1))
+}
+
+test_that("AGBtoM3 matches the smallest and largest independent roots where biomass falls with volume", {
+
+  p <- boudewynParamsM3(105, "BC", 9, bParams)   # white spruce
+  for (v0 in c(12.9, 13.2, 13.3, 16, 20.5, 21, 25, 31)) {
+    target <- m3ToAGB(v0, p)
+    r <- allRoots(target, p)
+    res <- AGBtoM3(target, p)
+    expect_equal(res$vol,    min(r), tolerance = 1e-4, info = paste("v0 =", v0))
+    expect_equal(res$volMax, max(r), tolerance = 1e-4, info = paste("v0 =", v0))
+    expect_equal(res$lowConfidence, max(r) - min(r) > 0.5 || min(r) < p$table7$vol_min,
+                 info = paste("v0 =", v0))
+  }
+})
+
+test_that("AGBtoM3 handles a forward curve that falls at high volume", {
+
+  p <- boudewynParamsM3(301, "BC", 9, bParams)   # forward biomass falls above its data range
+  target <- m3ToAGB(40, p)
+  expect_no_error(res <- AGBtoM3(target, p))
+  r <- allRoots(target, p)
+  expect_equal(res$vol,    min(r), tolerance = 1e-4)
+  expect_equal(res$volMax, max(r), tolerance = 1e-4)
+  expect_equal(m3ToAGB(res$volMax, p), target, tolerance = 1e-6)
+})
+
+test_that("AGBtoM3 searches up to maxVol exactly", {
+
+  p <- boudewynParamsM3(204, "BC", 9, bParams)
+  expect_no_warning(res <- AGBtoM3(m3ToAGB(10.25, p), p, maxVol = 10.25))
+  expect_equal(res$vol, 10.25, tolerance = 1e-6)
+})
+
+test_that("boudewynParamsM3 is not fooled by columns named like its local variables", {
+
+  bT <- lapply(bParams, function(t) {
+    t <- data.table::copy(t)
+    t[, c("sp", "ju", "ez", "mask", "rows") := list(100, "AB", 4L, TRUE, 1L)]
+    t
+  })
+  p <- boudewynParamsM3(204, "BC", 9, bT)
+  expect_equal(c(p$table3$canfi_species, p$table3$juris_id, p$table3$ecozone), c("204", "BC", "9"))
+  expect_equal(p$table5$juris_id, "BC")
+})
+
+test_that("boudewynParamsM3 substitutes Table 5 for Yukon (YT)", {
+
+  p <- boudewynParamsM3(105, "YT", 4, bParams)
+  expect_equal(p$table5$juris_id, "NT")
+})
+
+test_that("m3ToAGB keeps NA volumes as NA", {
+
+  p <- boudewynParamsM3(204, "BC", 9, bParams)
+  res <- m3ToAGB(c(NA, 100), p)
+  expect_true(is.na(res[1]))
+  expect_equal(res[2], m3ToAGB(100, p))
+})

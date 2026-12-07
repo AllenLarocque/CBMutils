@@ -14,8 +14,8 @@ AGBtoM3(AGB, params, tol = 1e-08, maxVol = 1e+05)
 
 \item{tol}{\code{numeric} relative tolerance on volume for the bisection.}
 
-\item{maxVol}{\code{numeric} largest volume searched (\eqn{m^3/ha}); biomass beyond the forward
-biomass at \code{maxVol} gives \code{NA} with a warning.}
+\item{maxVol}{\code{numeric} largest volume searched (\eqn{m^3/ha}); biomass above the largest
+forward biomass for volumes up to \code{maxVol} gives \code{NA} with a warning.}
 }
 \value{
 \code{data.table} with columns \code{AGB} (the input), \code{vol} (smallest gross merchantable volume
@@ -26,36 +26,43 @@ above \code{vol}), one row per \code{AGB}, in input order.
 }
 \description{
 Exact numerical inverse of \code{\link[=m3ToAGB]{m3ToAGB()}}: for each total above ground biomass value, finds the
-gross merchantable volume whose biomass predicted by the volume-to-biomass chain of Boudewyn et
-al. (2007) equals it.
+gross merchantable volume (net in BC) whose biomass predicted by the volume-to-biomass chain of
+Boudewyn et al. (2007) equals it.
 }
 \details{
 Boudewyn et al. (2007) give models in one direction only, from merchantable volume to biomass.
 This function inverts the \emph{same} chain (equations 1 to 3 with Tables 3 to 5, and the
-volume-keyed proportions of equations 4 to 7 with Tables 6 and 7), so that converting a volume
-to biomass and back returns the starting volume, and the result is consistent with the forward
-conversion used by CBM-CFS3 and \code{\link[=convertM3biom]{convertM3biom()}}. It does not use the biomass-keyed tables
-6_tb and 7_tb, which split a known biomass into components but do not separate merchantable
-from non-merchantable stemwood.
+volume-keyed proportions of equations 4 to 7 with Tables 6 and 7), as implemented in
+\code{\link[=m3ToAGB]{m3ToAGB()}} and \code{\link[=convertM3biom]{convertM3biom()}}, so the result is consistent with the forward conversion used
+for CBM-CFS3. Wherever the forward curve is monotone, converting a volume to biomass and back
+returns the starting volume. It does not use the biomass-keyed tables 6_tb and 7_tb, which
+split a known biomass into components but do not separate merchantable from non-merchantable
+stemwood.
+
+The forward curve is not monotone everywhere: where the caps of equations 2 and 3 start to bind,
+or where the fitted non-merchantable factor falls below 1 at high volume, biomass can fall while
+volume rises, so one biomass value matches several volumes. \code{vol} is then the smallest and
+\code{volMax} the largest of them, and \code{lowConfidence} is set. The smallest is the conservative
+choice: it never overstates merchantable volume.
 
 Statistical note: the forward models were fitted with biomass as the response, and inverting a
 fitted regression does not in general give the expected volume for a given biomass (the
-calibration problem). For these near-linear power models the bias in mean volumes is small
-(under 1\% in a simulation with the current NFI parameters), and when the biomass is itself
-simulated (e.g. by LandR) rather than measured, the exact inverse is the conversion that stays
-consistent with the forward chain. Individual-stand volumes carry the forward models' residual
-uncertainty, which is largest at low volume.
+calibration problem). For these near-linear power models the bias is small for mean volumes
+of many stands in simulations with the current NFI parameters, but individual stands are not
+covered by that result: their volumes carry the forward models' residual uncertainty, which is
+largest at low volume. When the biomass is itself simulated (e.g. by LandR) rather than
+measured, the exact inverse is the conversion that stays consistent with the forward chain.
 
-Method: the forward curve is evaluated on a 0.5 m^3/ha grid; its running maximum gives, for each
-target, the first grid interval where the target is reached, and bisection on \code{\link[=m3ToAGB]{m3ToAGB()}} in that
-interval gives the volume. Where the forward curve is not monotone (the caps of equations 2 and 3
-can make biomass fall over a range of volumes, so that one biomass value matches several
-volumes), \code{vol} is the smallest such volume and \code{volMax} the largest, to the grid resolution.
-The smallest is the conservative choice: it never overstates merchantable volume.
-The grid is extended by doubling above 1000 m^3/ha as needed, up to \code{maxVol}.
+Method: the forward curve is evaluated on a grid (0 to 1000 \eqn{m^3/ha} by 0.1, the Table 7
+breakpoints, the exact upper end, and each local extremum refined with \code{\link[stats:optimize]{stats::optimize()}});
+the running maximum gives the first crossing and the running maximum and minimum from the right
+the last crossing; bisection on \code{\link[=m3ToAGB]{m3ToAGB()}} then locates each crossing to relative tolerance
+\code{tol} (absolute below 1 \eqn{m^3/ha}). The grid is extended by doubling above 1000
+\eqn{m^3/ha} only when a biomass value is not reached below it, up to \code{maxVol}; \code{volMax} is the
+largest volume within the searched range.
 
 Volumes below the Table 7 minimum volume (\code{vol_min}), where the proportions are held constant,
-are extrapolations and are flagged in \code{lowConfidence}.
+are extrapolations and are also flagged in \code{lowConfidence}.
 }
 \references{
 Boudewyn, P., Song, X., Magnussen, S., & Gillis, M. D. (2007). Model-based, volume-to-biomass

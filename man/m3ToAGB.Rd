@@ -12,7 +12,8 @@ m3ToAGB(vol, params)
 \item{params}{\code{list} of parameter rows from \code{\link[=boudewynParamsM3]{boudewynParamsM3()}}.}
 }
 \value{
-\code{numeric} total above ground biomass (\eqn{T/ha}), one per \code{vol}; 0 where \code{vol} is 0.
+\code{numeric} total above ground biomass (\eqn{T/ha}), one per \code{vol}; 0 where \code{vol} is 0,
+\code{NA} where \code{vol} is \code{NA}.
 }
 \description{
 Applies the volume-to-biomass chain of Boudewyn et al. (2007) (figure 3): equation 1 (Table 3)

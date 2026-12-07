@@ -25,7 +25,8 @@ Picks the single row of each of Tables 3 to 7 of Boudewyn et al. (2007) that the
 volume-to-biomass chain (equations 1 to 7) uses for one CanFI species, jurisdiction and
 ecozone. Table 5 (sapling factors) is keyed by genus: its row is matched on the genus of the
 Table 3 row and, where the jurisdiction has no Table 5 rows, on a substitute jurisdiction, as in
-\code{\link[=convertM3biom]{convertM3biom()}} (PE, QC, ON, MB, SK, YK, NU and NS use NB, NL, NL, AB, AB, NT, NT and NB).
+\code{\link[=convertM3biom]{convertM3biom()}} (PE, QC, ON, MB, SK, YK, NU and NS use NB, NL, NL, AB, AB, NT, NT and NB;
+the NFI tables code Yukon as YT, which also uses NT).
 }
 \references{
 Boudewyn, P., Song, X., Magnussen, S., & Gillis, M. D. (2007). Model-based, volume-to-biomass
