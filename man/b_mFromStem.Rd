@@ -46,15 +46,20 @@ Total stemwood is not monotone in \eqn{b_m} everywhere: just above the value whe
 it can do so at high \eqn{b_m}. One stem value then matches several \eqn{b_m}: \code{b_m} is the
 smallest, \code{b_mMax} the largest, and \code{ambiguous} is set.
 
-Method: the forward curve (equations 1 to 3 with \code{params}) is evaluated on one grid, the same
-for every value of \code{stem}, so each row's result does not depend on the other rows. The grid runs
-from 0 to \code{maxB_m} (by 0.1 \eqn{T/ha} up to 1000, then in steps of 0.1\% of \eqn{b_m}), and also
-holds the \eqn{b_m} at which the cap or the lower limit of equation 2 or 3 starts or stops
-binding (located by \code{\link[stats:uniroot]{stats::uniroot()}}; the curve has a cusp there) and every local extremum
-refined with \code{\link[stats:optimize]{stats::optimize()}}. Between neighbouring grid points the curve is monotone, so
-every crossing of \code{stem} is bracketed; the smallest and the largest are located by bisection to
-relative tolerance \code{tol} (absolute below 1 \eqn{T/ha}). A grid point where the curve equals
-\code{stem} to within 1e-9 (relative), such as a cusp or a tangent local extremum, counts as a root.
+Method: the forward curve \eqn{f(b_m)} (equations 1 to 3 with \code{params}) is the same for every
+value of \code{stem}, so it is analysed once per call and all values are then solved together, each
+independently of the others. (1) The transitions are the \eqn{b_m} at which the cap or the
+lower limit of equation 2 or 3 starts or stops binding (the curve has a cusp there): worked out
+analytically for equation 2, and for equation 3 located by \code{\link[stats:uniroot]{stats::uniroot()}} on the factor. (2)
+Between transitions, a grid of fixed relative resolution (0.05\%, from 1e-6 to \code{maxB_m}, plus
+points a factor of 1e-8 to 1e-3 either side of each transition) is scanned for sign changes of
+the slope, and each local extremum is refined with \code{\link[stats:optimize]{stats::optimize()}}. (3) Transitions and
+extrema split \eqn{[0, maxB_m]} into pieces on which the curve is monotone (a dip narrower than
+the grid's relative resolution inside one smooth stretch would not be seen). (4) For each
+\code{stem}, every piece whose ends enclose it holds one root, located by bisection to relative
+tolerance \code{tol} (absolute below 1 \eqn{T/ha}); the smallest and the largest over the pieces are
+returned. A transition or extremum where the curve equals \code{stem} to within 1e-9 (relative) with
+no crossing next to it (a tangent) counts as a root too.
 Stem values above the largest total stemwood reached for \eqn{b_m} up to \code{maxB_m} give \code{NA}
 with a warning, as in \code{\link[=AGBtoM3]{AGBtoM3()}}. With \code{factorLowerLimit = NULL} the curve can fall again at
 high \eqn{b_m}, so \code{b_mMax} and \code{ambiguous} refer to the searched range, up to \code{maxB_m}.

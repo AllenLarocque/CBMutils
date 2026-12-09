@@ -142,7 +142,8 @@ importFrom(stats,
   na.omit,
   optimize,
   predict,
-  runif
+  runif,
+  uniroot
 )
 importFrom(terra,
   rast,
