@@ -395,14 +395,18 @@ b_mToM3 <- function(b_m, bTable3) {
 #' it can do so at high \eqn{b_m}. One stem value then matches several \eqn{b_m}: `b_m` is the
 #' smallest, `b_mMax` the largest, and `ambiguous` is set.
 #'
-#' Method, as in [AGBtoM3()] but on \eqn{b_m}: the forward curve (equations 1 to 3 with `params`)
-#' is evaluated on a grid (0 to 1000 \eqn{T/ha} by 0.1, the exact upper end, and each local
-#' extremum refined with [stats::optimize()]); the running maximum gives the first crossing and the
-#' running maximum and minimum from the right the last crossing; bisection then locates each
-#' crossing to relative tolerance `tol` (absolute below 1 \eqn{T/ha}). The grid is extended by
-#' doubling above 1000 \eqn{T/ha} only when a stem value is not reached below it, up to `maxB_m`.
+#' Method: the forward curve (equations 1 to 3 with `params`) is evaluated on one grid, the same
+#' for every value of `stem`, so each row's result does not depend on the other rows. The grid runs
+#' from 0 to `maxB_m` (by 0.1 \eqn{T/ha} up to 1000, then in steps of 0.1% of \eqn{b_m}), and also
+#' holds the \eqn{b_m} at which the cap or the lower limit of equation 2 or 3 starts or stops
+#' binding (located by [stats::uniroot()]; the curve has a cusp there) and every local extremum
+#' refined with [stats::optimize()]. Between neighbouring grid points the curve is monotone, so
+#' every crossing of `stem` is bracketed; the smallest and the largest are located by bisection to
+#' relative tolerance `tol` (absolute below 1 \eqn{T/ha}). A grid point where the curve equals
+#' `stem` to within 1e-9 (relative), such as a cusp or a tangent local extremum, counts as a root.
 #' Stem values above the largest total stemwood reached for \eqn{b_m} up to `maxB_m` give `NA`
-#' with a warning, as in [AGBtoM3()]. `b_mMax` is the largest value within the searched range.
+#' with a warning, as in [AGBtoM3()]. With `factorLowerLimit = NULL` the curve can fall again at
+#' high \eqn{b_m}, so `b_mMax` and `ambiguous` refer to the searched range, up to `maxB_m`.
 #'
 #' @inherit boudewynParamsM3 references
 #'
@@ -416,8 +420,9 @@ b_mToM3 <- function(b_m, bTable3) {
 #' @return `data.table`, one row per `stem`, in input order, with columns `stem` (the input);
 #'   `b_m` (smallest merchantable stemwood biomass, \eqn{T/ha}, whose total stemwood equals `stem`;
 #'   0 where `stem` is 0 or less; `NA` where `stem` is `NA` or not reached); `b_mMax` (the largest
-#'   such value; equal to `b_m` wherever the forward curve rises); `ambiguous` (`b_mMax` more than
-#'   0.5 \eqn{T/ha} above `b_m`; `FALSE` where `stem` is 0 or less, `NA` where `NA`).
+#'   such value; the two coincide only where the solution is unique, which is not every rising
+#'   stretch, as another part of the curve can reach the same stem); `ambiguous` (`b_mMax` more than
+#'   0.5 \eqn{T/ha} above `b_m`; `FALSE` where `stem` is 0 or less, `NA` where `stem` is `NA` or not reached).
 #'
 #' @export
 #' @importFrom data.table data.table
@@ -434,48 +439,50 @@ b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m =
   todo <- which(!is.na(stem) & stem > 0)
 
   if (length(todo) > 0) {
-    target <- stem[todo]
-    upper <- min(1000, maxB_m)
-    repeat {
-      gv <- .b_mFromStemGrid(fwd, upper)
-      if (max(target) <= max(gv$f) || upper >= maxB_m) break
-      upper <- min(upper * 2, maxB_m)
-    }
+    gv <- .b_mFromStemGrid(fwd, params, factorLowerLimit, maxB_m)
     g <- gv$g; f <- gv$f; n <- length(g)
 
-    tooBig <- target > max(f)
+    target <- stem[todo]
+    tooBig <- target > max(f) * (1 + 1e-9)
     if (any(tooBig)) warning(sum(tooBig), " stem value(s) exceed the largest total stemwood reached ",
                              "for b_m up to maxB_m (", maxB_m, " T/ha); b_m set to NA")
 
+    # per target: grid points that equal it (within 1e-9) and grid intervals that cross it; the
+    # smallest and largest root are then a grid point or the first/last crossing interval
     ok <- which(!tooBig)
-    if (length(ok) > 0) {
-      tg <- target[ok]
-
-      # see AGBtoM3(): ascending returns the smallest crossing in [lo, hi], descending the largest
-      bisect <- function(lo, hi, tt, ascending) {
-        for (iter in seq_len(200)) {
-          if (all(hi - lo <= tol * pmax(1, hi))) break
-          mid <- (lo + hi) / 2
-          reach <- fwd(mid) >= tt
-          if (ascending) { hi[reach] <- mid[reach]; lo[!reach] <- mid[!reach] }
-          else           { lo[reach] <- mid[reach]; hi[!reach] <- mid[!reach] }
-        }
-        if (ascending) hi else lo
-      }
-
-      i <- findInterval(tg, cummax(f), left.open = TRUE) + 1L
-      b_mMin[todo[ok]] <- bisect(g[i - 1L], g[i], tg, ascending = TRUE)
-
-      J <- findInterval(-tg, -rev(cummax(rev(f))))
-      bmx <- numeric(length(tg))
-      dn <- J < n
-      if (any(dn)) bmx[dn] <- bisect(g[J[dn]], g[J[dn] + 1L], tg[dn], ascending = FALSE)
-      if (any(!dn)) {
-        K <- findInterval(tg[!dn], rev(cummin(rev(f))), left.open = TRUE)
-        bmx[!dn] <- bisect(g[K], g[K + 1L], tg[!dn], ascending = TRUE)
-      }
-      b_mMax[todo[ok]] <- bmx
+    lo1 <- hi1 <- lo2 <- hi2 <- tt <- rep(NA_real_, length(ok))
+    ex1 <- ex2 <- rep(NA_real_, length(ok))      # exact roots (grid points)
+    for (j in seq_along(ok)) {
+      t <- target[ok[j]]
+      s <- f - t
+      s[abs(s) <= 1e-9 * max(1, t)] <- 0
+      z <- which(s == 0)
+      cr <- which(s[-n] * s[-1] < 0)
+      zFirst <- if (length(z)) z[1] else Inf
+      zLast  <- if (length(z)) z[length(z)] else -Inf
+      cFirst <- if (length(cr)) cr[1] else Inf
+      cLast  <- if (length(cr)) cr[length(cr)] else -Inf
+      tt[j] <- t
+      if (zFirst <= cFirst) ex1[j] <- g[zFirst] else { lo1[j] <- g[cFirst]; hi1[j] <- g[cFirst + 1L] }
+      if (zLast >= cLast + 1L) ex2[j] <- g[zLast] else { lo2[j] <- g[cLast]; hi2[j] <- g[cLast + 1L] }
     }
+
+    # bisection on the sign of fwd(x) - t, which differs at the two ends of a crossing interval
+    bisect <- function(lo, hi, t) {
+      if (length(lo) == 0) return(numeric(0))
+      sgnLo <- sign(fwd(lo) - t)
+      for (iter in seq_len(200)) {
+        if (all(hi - lo <= tol * pmax(1, hi))) break
+        mid <- (lo + hi) / 2
+        same <- sign(fwd(mid) - t) == sgnLo
+        lo[same] <- mid[same]; hi[!same] <- mid[!same]
+      }
+      (lo + hi) / 2
+    }
+    r1 <- ex1; i1 <- is.na(ex1); r1[i1] <- bisect(lo1[i1], hi1[i1], tt[i1])
+    r2 <- ex2; i2 <- is.na(ex2); r2[i2] <- bisect(lo2[i2], hi2[i2], tt[i2])
+    b_mMin[todo[ok]] <- r1
+    b_mMax[todo[ok]] <- pmax(r1, r2)
     b_mMin[todo[tooBig]] <- b_mMax[todo[tooBig]] <- NA_real_
   }
 
@@ -492,13 +499,38 @@ b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m =
   unname(bm + eq2[, "b_n"] + eq3)
 }
 
-# b_m grid for b_mFromStem(): 0 to `upper` by 0.1, the exact upper end, and every local extremum
-# of the forward curve refined with optimize() (as .AGBtoM3grid()).
-.b_mFromStemGrid <- function(fwd, upper) {
-  g <- sort(unique(c(seq(0, upper, by = 0.1), upper)))
+# b_m grid for b_mFromStem(): 0 to maxB_m (by 0.1 up to 1000, then by 0.1%), the b_m where a cap or
+# lower limit of equation 2 or 3 starts or stops binding, and every other local extremum refined with
+# optimize(), so that between neighbouring grid points the forward curve is monotone.
+.b_mFromStemGrid <- function(fwd, params, factorLowerLimit, maxB_m) {
+  g <- seq(0, min(1000, maxB_m), by = 0.1)
+  if (maxB_m > 1000) g <- c(g, 1000 * 1.001^seq_len(ceiling(log(maxB_m / 1000) / log(1.001))))
+  g <- sort(unique(c(pmin(g, maxB_m), maxB_m)))
+
+  # factors before capping, as in nmfac() and sapfac()
+  t4 <- params$table4; t5 <- params$table5
+  raw2 <- function(bm) t4$k[1] + t4$a[1] * bm ^ t4$b[1]
+  nm <- function(bm) {
+    fac <- raw2(bm); fac[which(fac > t4$cap[1])] <- t4$cap[1]
+    if (!is.null(factorLowerLimit)) fac[which(fac < factorLowerLimit)] <- factorLowerLimit
+    fac * bm
+  }
+  raw3 <- function(bm) t5$k[1] + t5$a[1] * nm(bm) ^ t5$b[1]
+  ind <- list(function(bm) raw2(bm) - t4$cap[1], function(bm) raw3(bm) - t5$cap[1])
+  if (!is.null(factorLowerLimit)) ind <- c(ind, list(function(bm) raw2(bm) - factorLowerLimit,
+                                                      function(bm) raw3(bm) - factorLowerLimit))
+  brk <- numeric(0)
+  for (h in ind) {
+    hv <- h(g)
+    k <- which(is.finite(hv[-length(hv)]) & is.finite(hv[-1]) & hv[-length(hv)] * hv[-1] < 0)
+    for (i in k) brk <- c(brk, uniroot(h, g[c(i, i + 1L)], tol = 1e-13)$root)
+  }
+  g <- sort(unique(c(g, brk)))
   f <- fwd(g)
+
   d <- sign(diff(f))
   ext <- which(d[-1] != d[-length(d)] & d[-1] != 0 & d[-length(d)] != 0) + 1L
+  ext <- ext[!g[ext] %in% brk]             # a breakpoint is itself the extremum (a cusp)
   if (length(ext) > 0) {
     xs <- vapply(ext, function(k) {
       optimize(fwd, interval = g[c(k - 1L, k + 1L)], maximum = d[k - 1L] > 0, tol = 1e-9)[[1]]

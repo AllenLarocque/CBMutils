@@ -29,8 +29,9 @@ above about 130 \eqn{m^3/ha}, where without the limit biomass falls as volume ri
 \code{data.table}, one row per \code{stem}, in input order, with columns \code{stem} (the input);
 \code{b_m} (smallest merchantable stemwood biomass, \eqn{T/ha}, whose total stemwood equals \code{stem};
 0 where \code{stem} is 0 or less; \code{NA} where \code{stem} is \code{NA} or not reached); \code{b_mMax} (the largest
-such value; equal to \code{b_m} wherever the forward curve rises); \code{ambiguous} (\code{b_mMax} more than
-0.5 \eqn{T/ha} above \code{b_m}; \code{FALSE} where \code{stem} is 0 or less, \code{NA} where \code{NA}).
+such value; the two coincide only where the solution is unique, which is not every rising
+stretch, as another part of the curve can reach the same stem); \code{ambiguous} (\code{b_mMax} more than
+0.5 \eqn{T/ha} above \code{b_m}; \code{FALSE} where \code{stem} is 0 or less, \code{NA} where \code{stem} is \code{NA} or not reached).
 }
 \description{
 Numerical inverse of equations 2 and 3 of Boudewyn et al. (2007) given total stemwood: for each
@@ -45,14 +46,18 @@ Total stemwood is not monotone in \eqn{b_m} everywhere: just above the value whe
 it can do so at high \eqn{b_m}. One stem value then matches several \eqn{b_m}: \code{b_m} is the
 smallest, \code{b_mMax} the largest, and \code{ambiguous} is set.
 
-Method, as in \code{\link[=AGBtoM3]{AGBtoM3()}} but on \eqn{b_m}: the forward curve (equations 1 to 3 with \code{params})
-is evaluated on a grid (0 to 1000 \eqn{T/ha} by 0.1, the exact upper end, and each local
-extremum refined with \code{\link[stats:optimize]{stats::optimize()}}); the running maximum gives the first crossing and the
-running maximum and minimum from the right the last crossing; bisection then locates each
-crossing to relative tolerance \code{tol} (absolute below 1 \eqn{T/ha}). The grid is extended by
-doubling above 1000 \eqn{T/ha} only when a stem value is not reached below it, up to \code{maxB_m}.
+Method: the forward curve (equations 1 to 3 with \code{params}) is evaluated on one grid, the same
+for every value of \code{stem}, so each row's result does not depend on the other rows. The grid runs
+from 0 to \code{maxB_m} (by 0.1 \eqn{T/ha} up to 1000, then in steps of 0.1\% of \eqn{b_m}), and also
+holds the \eqn{b_m} at which the cap or the lower limit of equation 2 or 3 starts or stops
+binding (located by \code{\link[stats:uniroot]{stats::uniroot()}}; the curve has a cusp there) and every local extremum
+refined with \code{\link[stats:optimize]{stats::optimize()}}. Between neighbouring grid points the curve is monotone, so
+every crossing of \code{stem} is bracketed; the smallest and the largest are located by bisection to
+relative tolerance \code{tol} (absolute below 1 \eqn{T/ha}). A grid point where the curve equals
+\code{stem} to within 1e-9 (relative), such as a cusp or a tangent local extremum, counts as a root.
 Stem values above the largest total stemwood reached for \eqn{b_m} up to \code{maxB_m} give \code{NA}
-with a warning, as in \code{\link[=AGBtoM3]{AGBtoM3()}}. \code{b_mMax} is the largest value within the searched range.
+with a warning, as in \code{\link[=AGBtoM3]{AGBtoM3()}}. With \code{factorLowerLimit = NULL} the curve can fall again at
+high \eqn{b_m}, so \code{b_mMax} and \code{ambiguous} refer to the searched range, up to \code{maxB_m}.
 }
 \references{
 Boudewyn, P., Song, X., Magnussen, S., & Gillis, M. D. (2007). Model-based, volume-to-biomass
