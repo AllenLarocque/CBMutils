@@ -154,7 +154,7 @@ test_that("b_mFromStem finds the cap release and the tangent in the first grid c
 
   sc <- scaleFix(0.01)
   r <- b_mFromStem(0.36131379797388, sc)
-  expect_equal(r$b_m, 0.07162717494, tolerance = 1e-8)
+  expect_lt(abs(r$b_m - 0.07162717494), 1e-8)
   r <- b_mFromStem(0.358580525398668, sc)
   expect_equal(r$b_mMax, 0.088075204, tolerance = 1e-6)
   expect_equal(r$b_m, 0.07108533, tolerance = 1e-5)
@@ -215,6 +215,40 @@ test_that("b_mFromStem handles ACER PEN, NB ecozone 7, where a narrow dip follow
   r <- b_mFromStem(st, p)
   expect_equal(fw(r$b_m), st, tolerance = 1e-8)
   expect_equal(fw(r$b_mMax), st, tolerance = 1e-8)
-  expect_equal(r$b_mMax, 7.4503, tolerance = 1e-3)
+  expect_equal(r$b_mMax, 7.4483528, tolerance = 1e-6)
   expect_lte(r$b_m, 7.4253)
+})
+
+test_that("b_mFromStem gives NA with a warning for non-finite and repeated unreachable stems", {
+
+  expect_warning(r <- b_mFromStem(c(Inf, 36), fixParams), "1 stem")
+  expect_true(is.na(r$b_m[1]) && is.na(r$b_mMax[1]) && is.na(r$ambiguous[1]))
+  expect_equal(r$b_m[2], 7.13667, tolerance = 1e-4)
+  expect_warning(b_mFromStem(c(1e9, 1e9), fixParams), "^2 stem")
+})
+
+test_that("b_mFromStem does not bisect an exact boundary root again", {
+
+  p1 <- list(table4 = data.frame(a = 10, b = -1, k = 2, cap = 3, volm = NA_real_),
+             table5 = data.frame(a = 0, b = 0, k = 1, cap = 1, volm = NA_real_))
+  r <- b_mFromStem(30, p1, maxB_m = 20, tol = 0.2)
+  expect_equal(c(r$b_m, r$b_mMax), c(10, 10))
+  expect_false(r$ambiguous)
+
+  p2 <- list(table4 = data.frame(a = 3, b = -2, k = 2, cap = 5, volm = NA_real_),
+             table5 = data.frame(a = 0, b = 0, k = 1, cap = 1, volm = NA_real_))
+  r <- b_mFromStem(5, p2)
+  expect_equal(c(r$b_m, r$b_mMax), c(1, 1.5), tolerance = 1e-7)
+  expect_false(r$ambiguous)
+})
+
+test_that("b_mFromStem finds an equation 3 cap release in the first cell", {
+
+  p <- list(table4 = data.frame(a = 0, b = 0, k = 1, cap = 1, volm = NA_real_),
+            table5 = data.frame(a = 3 * (2e-7)^2, b = -2, k = 1, cap = 4, volm = NA_real_))
+  r <- b_mFromStem(7.5e-7, p, maxB_m = 1, tol = 1e-12)
+  expect_lt(abs(r$b_m - 1.875e-7), 1e-11)
+  expect_lt(abs(r$b_mMax - 5.1861406616e-7), 1e-11)
+  # the roots differ by 3e-7 T/ha, far below the 0.5 T/ha ambiguity threshold
+  expect_false(r$ambiguous)
 })

@@ -399,19 +399,19 @@ b_mToM3 <- function(b_m, bTable3) {
 #' value of `stem`, so it is analysed once per call and all values are then solved together, each
 #' independently of the others. (1) The transitions are the \eqn{b_m} at which the cap or the
 #' lower limit of equation 2 or 3 starts or stops binding (the curve has a cusp there): worked out
-#' analytically for equation 2, and for equation 3 located by [stats::uniroot()] on the factor. (2)
-#' Between transitions, a grid of fixed relative resolution (0.05%, from 1e-6 to `maxB_m`, plus
+#' analytically for equation 2, and for equation 3 solved with [stats::uniroot()] on each monotone
+#' piece of the equation 3 argument, \eqn{b_m} times the equation 2 factor. (2) Between transitions, a grid of fixed relative resolution (0.05%, from 1e-12 to `maxB_m`, plus
 #' points a factor of 1e-8 to 1e-3 either side of each transition) is scanned for sign changes of
 #' the slope, and each local extremum is refined with [stats::optimize()]. (3) Transitions and
 #' extrema split \eqn{[0, maxB_m]} into pieces on which the curve is monotone (a dip narrower than
 #' the grid's relative resolution inside one smooth stretch would not be seen). (4) For each
 #' `stem`, every piece whose ends enclose it holds one root, located by bisection to relative
 #' tolerance `tol` (absolute below 1 \eqn{T/ha}); the smallest and the largest over the pieces are
-#' returned. A transition or extremum where the curve equals `stem` to within 1e-9 (relative) with
-#' no crossing next to it (a tangent) counts as a root too.
-#' Stem values above the largest total stemwood reached for \eqn{b_m} up to `maxB_m` give `NA`
-#' with a warning, as in [AGBtoM3()]. With `factorLowerLimit = NULL` the curve can fall again at
-#' high \eqn{b_m}, so `b_mMax` and `ambiguous` refer to the searched range, up to `maxB_m`.
+#' returned. A transition or extremum where the curve equals `stem` to within 1e-9 (relative;
+#' absolute below 1 \eqn{T/ha}) with no crossing next to it (a tangent) counts as a root too.
+#' Stem values above the largest total stemwood reached for \eqn{b_m} up to `maxB_m`, and
+#' non-finite ones, give `NA` with a warning, as in [AGBtoM3()]. With `factorLowerLimit = NULL` the
+#' curve can fall again at high \eqn{b_m}, so `b_mMax` and `ambiguous` refer to the searched range, up to `maxB_m`.
 #'
 #' @inherit boudewynParamsM3 references
 #'
@@ -448,39 +448,45 @@ b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m =
     B <- cv$B; FB <- cv$FB; nB <- length(B)
 
     ut <- unique(stem[todo])                     # unique stems, solved once each
-    tolT <- 1e-9 * pmax(1, ut)                   # tangent tolerance
-    tooBig <- ut > max(FB) + tolT
-    if (any(tooBig)) warning(sum(tooBig), " stem value(s) exceed the largest total stemwood reached ",
-                             "for b_m up to maxB_m (", maxB_m, " T/ha); b_m set to NA")
+    tolT <- 1e-9 * pmax(1, ut)                   # tangent tolerance (absolute below 1 T/ha)
+    tooBig <- !is.finite(ut) | ut > max(FB) + tolT
+    m <- match(stem[todo], ut)
+    if (any(tooBig[m])) warning(sum(tooBig[m]), " stem value(s) exceed the largest total stemwood ",
+                                "reached for b_m up to maxB_m (", maxB_m, " T/ha) or are not finite; ",
+                                "b_m set to NA")
     rMin <- rMax <- rep(NA_real_, length(ut))
 
     ok <- which(!tooBig)
     if (length(ok) > 0) {
       u <- ut[ok]; tT <- tolT[ok]
       res <- matrix(FB, length(u), nB, byrow = TRUE) - u     # residual at every boundary
+      res[abs(res) <= 1e-13 * pmax(1, u)] <- 0               # exact hit, up to rounding
       sg <- sign(res)
-      br <- sg[, -nB, drop = FALSE] * sg[, -1, drop = FALSE] <= 0   # pieces enclosing the stem
+      br <- sg[, -nB, drop = FALSE] * sg[, -1, drop = FALSE] < 0   # strict sign change in a piece
 
-      # one (row, piece) pair per enclosing piece: bisection with a bracket of its own, frozen
-      # once it meets tol, so no row depends on another
+      # one (row, piece) pair per piece with a strict sign change: bisection with a bracket of
+      # its own, frozen once it meets tol, so no row depends on another
       pr <- which(br, arr.ind = TRUE)
       lo <- B[pr[, 2]]; hi <- B[pr[, 2] + 1L]
       tt <- u[pr[, 1]]
       sl <- sg[pr]
       for (iter in seq_len(200)) {
-        act <- which(sl != 0 & hi - lo > tol * pmax(1, hi))
+        act <- which(hi - lo > tol * pmax(1, hi))
         if (length(act) == 0) break
         mid <- (lo[act] + hi[act]) / 2
         same <- sign(fwd(mid) - tt[act]) == sl[act]
         lo[act[same]] <- mid[same]
         hi[act[!same]] <- mid[!same]
       }
-      root <- ifelse(sl == 0, lo, (lo + hi) / 2)
-      row <- pr[, 1]
+      row <- pr[, 1]; root <- (lo + hi) / 2
 
-      # tangent: a boundary at the stem (within tolerance) with no enclosing piece next to it
+      # exact hits on a boundary are roots as they are, once (not bisected again from each side)
+      ex <- which(sg == 0, arr.ind = TRUE)
+      row <- c(row, ex[, 1]); root <- c(root, B[ex[, 2]])
+
+      # tangent: a boundary at the stem (within tolerance) with no sign change next to it
       adj <- cbind(FALSE, br) | cbind(br, FALSE)
-      tg <- which(abs(res) <= tT & !adj, arr.ind = TRUE)
+      tg <- which(abs(res) <= tT & sg != 0 & !adj, arr.ind = TRUE)
       row <- c(row, tg[, 1]); root <- c(root, B[tg[, 2]])
 
       o <- order(row, root)
@@ -488,7 +494,6 @@ b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m =
       rMin[ok[row[o][first]]] <- root[o][first]
       rMax[ok[row[o][last]]]  <- root[o][last]
     }
-    m <- match(stem[todo], ut)
     b_mMin[todo] <- rMin[m]
     b_mMax[todo] <- rMax[m]
   }
@@ -524,26 +529,41 @@ b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m =
   lev <- c(cap4, factorLowerLimit)
   trans <- vapply(lev, powInv, numeric(1), k = k4, a = a4, b = b4)
 
-  lo <- min(1e-6, maxB_m)
+  lo <- min(1e-12, maxB_m)
   g <- unique(exp(seq(log(lo), log(maxB_m),
                       length.out = max(2L, ceiling(log(maxB_m / lo) / log(1.0005)) + 1L))))
 
-  # equation 3: sapfac's argument is b_nm = b_m * (equation 2 factor); transitions where the
-  # sapling factor meets its cap or lower limit are found as sign changes on the grid, then uniroot
+  # equation 3: sapfac's argument is nm(b_m) = b_m * (equation 2 factor), 0 at b_m = 0. Its levels
+  # (cap, lower limit) are met where nm(b_m) = ((lev - k5) / a5)^(1 / b5); solve on each monotone
+  # piece of nm (split at the equation 2 transitions and the stationary point of the formula branch)
   nm <- function(bm) {
     fac <- k4 + a4 * bm ^ b4
     fac[which(fac > cap4)] <- cap4
     if (!is.null(factorLowerLimit)) fac[which(fac < factorLowerLimit)] <- factorLowerLimit
-    fac * bm
+    out <- fac * bm
+    out[bm == 0] <- 0
+    out
   }
+  inRange <- function(x) x[is.finite(x) & x > 0 & x < maxB_m]
+  stat <- NA_real_
+  if (is.finite(a4) && a4 != 0 && b4 != 0 && b4 != -1) {
+    r <- -k4 / (a4 * (1 + b4))
+    if (is.finite(r) && r > 0) stat <- r^(1 / b4)
+  }
+  P <- sort(unique(c(0, inRange(trans), inRange(stat), maxB_m)))
+  nmP <- nm(P)
   for (lv in c(cap5, factorLowerLimit)) {
-    h <- function(bm) k5 + a5 * nm(bm) ^ b5 - lv
-    hv <- h(g)
-    for (i in which(is.finite(hv[-length(hv)]) & is.finite(hv[-1]) & hv[-length(hv)] * hv[-1] < 0)) {
-      trans <- c(trans, stats::uniroot(h, g[c(i, i + 1L)], tol = 1e-13 * g[i])$root)
+    X <- powInv(lv, k5, a5, b5)
+    if (!is.finite(X)) next
+    for (i in seq_len(length(P) - 1L)) {
+      d0 <- nmP[i] - X; d1 <- nmP[i + 1L] - X
+      if (is.finite(d0) && is.finite(d1) && d0 * d1 < 0) {
+        trans <- c(trans, stats::uniroot(function(bm) nm(bm) - X, P[c(i, i + 1L)],
+                                         tol = 1e-300)$root)
+      }
     }
   }
-  trans <- sort(unique(trans[is.finite(trans) & trans > 0 & trans < maxB_m]))
+  trans <- sort(unique(inRange(trans)))
 
   off <- 10^-(8:3)
   near <- as.vector(outer(trans, c(1 - off, 1 + off)))
@@ -551,6 +571,7 @@ b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m =
   for (tr in trans) g <- g[abs(g / tr - 1) > 1e-9]
   G <- sort(unique(c(0, g, trans, near, maxB_m)))
   F <- fwd(G)
+  F[G == 0] <- 0
 
   d <- sign(diff(F))
   nG <- length(G)
@@ -561,5 +582,7 @@ b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m =
   }, numeric(1))
 
   B <- sort(unique(c(0, trans, xs, maxB_m)))
-  list(B = B, FB = fwd(B))
+  FB <- fwd(B)
+  FB[B == 0] <- 0
+  list(B = B, FB = FB)
 }
