@@ -239,7 +239,9 @@ test_that("b_mFromStem does not bisect an exact boundary root again", {
              table5 = data.frame(a = 0, b = 0, k = 1, cap = 1, volm = NA_real_))
   r <- b_mFromStem(5, p2)
   expect_equal(c(r$b_m, r$b_mMax), c(1, 1.5), tolerance = 1e-7)
-  expect_false(r$ambiguous)
+  # the cusp at 1 is hit exactly and emitted as it is (the gap to 1.5 is exactly 0.5, so the
+  # ambiguous flag would rest on where the bisection of 1.5 ends: not asserted)
+  expect_identical(r$b_m, 1)
 })
 
 test_that("b_mFromStem finds an equation 3 cap release in the first cell", {
@@ -251,4 +253,59 @@ test_that("b_mFromStem finds an equation 3 cap release in the first cell", {
   expect_lt(abs(r$b_mMax - 5.1861406616e-7), 1e-11)
   # the roots differ by 3e-7 T/ha, far below the 0.5 T/ha ambiguity threshold
   expect_false(r$ambiguous)
+})
+
+test_that("b_mFromStem keeps an equation 3 transition where the level is met exactly at a piece end", {
+
+  # Table 4 stationary point 2 lies in the capped branch, where the equation 3 argument is 3 * b_m,
+  # so it equals the Table 5 cap level 6 exactly at that partition point
+  cap5 <- 2 + 2^-14
+  p <- list(table4 = data.frame(a = 8, b = -2, k = 2, cap = 3, volm = NA_real_),
+            table5 = data.frame(a = 36 * (cap5 - 1), b = -2, k = 1, cap = cap5, volm = NA_real_))
+  st <- mean(c(6 * cap5, 2 * sqrt(p$table5$a)))
+  r <- b_mFromStem(st, p, maxB_m = 10, tol = 1e-11)
+  expect_equal(r$b_m, 1.99999999953, tolerance = 1e-10)
+  expect_equal(r$b_mMax, 2.00010419306, tolerance = 1e-10)
+})
+
+test_that("b_mFromStem keeps both crossings next to a smooth minimum just below the stem", {
+
+  s <- (0.5 - 1e-7) / (sqrt(1.5) - 2 * sqrt(6) / 5)
+  p <- list(table4 = data.frame(a = 3 * s^2, b = -2, k = 2, cap = 5, volm = NA_real_),
+            table5 = data.frame(a = 0, b = 0, k = 1, cap = 1, volm = NA_real_))
+  r <- b_mFromStem(s * (2 * sqrt(6) + 2e-13), p, maxB_m = 10, tol = 1e-11)
+  expect_equal(r$b_m, 1.9999996000, tolerance = 1e-9)
+  expect_equal(r$b_mMax, 2.5000002116, tolerance = 1e-9)
+  expect_true(r$ambiguous)
+
+  # spruce fixture: stems a few 1e-12 above the minimum still give the two roots beside it
+  st <- 35.858052539866755 + c(1e-12, 3e-12)   # minimum of the curve plus a few 1e-12
+  r <- b_mFromStem(st, fixParams)
+  expect_true(all(r$b_mMax > 8.8075204 + 1e-6))
+  expect_equal(fixStem(r$b_mMax), st, tolerance = 1e-12)
+})
+
+test_that("b_mFromStem does not overflow the grid length near the largest doubles", {
+
+  p <- list(table4 = data.frame(a = 0, b = 0, k = 1, cap = 1, volm = NA_real_),
+            table5 = data.frame(a = 0, b = 0, k = 1, cap = 1, volm = NA_real_))
+  r <- b_mFromStem(1e297, p, maxB_m = 1e298)
+  expect_equal(r$b_m, 1e297, tolerance = 1e-8)
+  expect_equal(r$b_mMax, 1e297, tolerance = 1e-8)
+})
+
+test_that("b_mFromStem treats -Inf as 0 or less and NaN as NA, without a warning", {
+
+  expect_no_warning(r <- b_mFromStem(c(-Inf, NA, NaN), fixParams))
+  expect_equal(r$b_m, c(0, NA, NA))
+  expect_equal(r$b_mMax, c(0, NA, NA))
+  expect_equal(r$ambiguous, c(FALSE, NA, NA))
+})
+
+test_that("b_mFromStem finds uniroot and optimize without stats on the search path", {
+
+  # earlier re-review repros are tests above; this one (stats detached) is checked through the
+  # namespace imports, as stats cannot be detached inside the test run
+  imp <- getNamespaceImports("CBMutils")$stats
+  expect_true(all(c("optimize", "uniroot") %in% imp))
 })

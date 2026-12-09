@@ -31,7 +31,8 @@ above about 130 \eqn{m^3/ha}, where without the limit biomass falls as volume ri
 0 where \code{stem} is 0 or less; \code{NA} where \code{stem} is \code{NA} or not reached); \code{b_mMax} (the largest
 such value; the two coincide only where the solution is unique, which is not every rising
 stretch, as another part of the curve can reach the same stem); \code{ambiguous} (\code{b_mMax} more than
-0.5 \eqn{T/ha} above \code{b_m}; \code{FALSE} where \code{stem} is 0 or less, \code{NA} where \code{stem} is \code{NA} or not reached).
+0.5 \eqn{T/ha} above \code{b_m}; \code{FALSE} where \code{stem} is 0 or less, \code{NA} where \code{stem} is \code{NA} or
+not reached).
 }
 \description{
 Numerical inverse of equations 2 and 3 of Boudewyn et al. (2007) given total stemwood: for each
@@ -51,18 +52,23 @@ value of \code{stem}, so it is analysed once per call and all values are then so
 independently of the others. (1) The transitions are the \eqn{b_m} at which the cap or the
 lower limit of equation 2 or 3 starts or stops binding (the curve has a cusp there): worked out
 analytically for equation 2, and for equation 3 solved with \code{\link[stats:uniroot]{stats::uniroot()}} on each monotone
-piece of the equation 3 argument, \eqn{b_m} times the equation 2 factor. (2) Between transitions, a grid of fixed relative resolution (0.05\%, from 1e-12 to \code{maxB_m}, plus
-points a factor of 1e-8 to 1e-3 either side of each transition) is scanned for sign changes of
-the slope, and each local extremum is refined with \code{\link[stats:optimize]{stats::optimize()}}. (3) Transitions and
-extrema split \eqn{[0, maxB_m]} into pieces on which the curve is monotone (a dip narrower than
-the grid's relative resolution inside one smooth stretch would not be seen). (4) For each
-\code{stem}, every piece whose ends enclose it holds one root, located by bisection to relative
-tolerance \code{tol} (absolute below 1 \eqn{T/ha}); the smallest and the largest over the pieces are
-returned. A transition or extremum where the curve equals \code{stem} to within 1e-9 (relative;
-absolute below 1 \eqn{T/ha}) with no crossing next to it (a tangent) counts as a root too.
-Stem values above the largest total stemwood reached for \eqn{b_m} up to \code{maxB_m}, and
-non-finite ones, give \code{NA} with a warning, as in \code{\link[=AGBtoM3]{AGBtoM3()}}. With \code{factorLowerLimit = NULL} the
-curve can fall again at high \eqn{b_m}, so \code{b_mMax} and \code{ambiguous} refer to the searched range, up to \code{maxB_m}.
+piece of the equation 3 argument, \eqn{b_m} times the equation 2 factor (a piece end where the
+argument equals the level exactly is a transition as it is). (2) Between transitions, a grid of
+fixed relative resolution (0.05\%, from 1e-12 to \code{maxB_m}, plus points a factor of 1e-8 to 1e-3
+either side of each transition) is scanned for sign changes of the slope, and each local
+extremum is refined with \code{\link[stats:optimize]{stats::optimize()}}. (3) Transitions and extrema split
+\eqn{[0, maxB_m]} into pieces on which the curve is monotone (a dip narrower than the grid's
+relative resolution inside one smooth stretch would not be seen). (4) For each \code{stem}, every
+piece whose ends lie strictly on either side of it (signs of the residuals as computed, no
+rounding) holds one root, located by bisection to relative tolerance \code{tol} (absolute below
+1 \eqn{T/ha}); the smallest and the largest over the pieces are returned. A transition or
+extremum where the curve equals \code{stem} exactly is a root as it is (counted once). One where it
+equals \code{stem} to within 1e-9 (relative; absolute below 1 \eqn{T/ha}) with no crossing in the
+pieces next to it (a tangent) counts as a root too. Stem values above the largest total
+stemwood reached for \eqn{b_m} up to \code{maxB_m}, and \code{Inf}, give \code{NA} with a warning, as in
+\code{\link[=AGBtoM3]{AGBtoM3()}} (\code{-Inf} follows the rule for values of 0 or less, \code{NaN} the rule for \code{NA}). With
+\code{factorLowerLimit = NULL} the curve can fall again at high \eqn{b_m}, so \code{b_mMax} and
+\code{ambiguous} refer to the searched range, up to \code{maxB_m}.
 }
 \references{
 Boudewyn, P., Song, X., Magnussen, S., & Gillis, M. D. (2007). Model-based, volume-to-biomass
