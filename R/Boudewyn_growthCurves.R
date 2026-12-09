@@ -344,3 +344,167 @@ convertM3biom <- function(meta, gCvalues, spsMatch, ecozones,
   biomCumulative <- as.matrix(cbind(totMerch = totMerch, fol = fol, other = other))
   return(biomCumulative)
 }
+
+#' Gross merchantable volume from stemwood biomass of merchantable trees
+#'
+#' Exact inverse of equation 1 of Boudewyn et al. (2007), [b_m()]: \eqn{vol = (b_m / a)^{1/b}},
+#' using parameters \eqn{a} and \eqn{b} from Table 3.
+#'
+#' @inherit b_m references
+#'
+#' @param b_m `numeric` stemwood biomass of merchantable trees (\eqn{T/ha}).
+#' @template bTable3
+#'
+#' @return `numeric` gross merchantable volume per hectare (\eqn{m^3/ha}), one per `b_m`; 0 where
+#'   `b_m` is 0 or less, `NA` where `b_m` is `NA`. `bTable3` may have several rows (e.g. one per
+#'   variety) only if they share one (`a`, `b`); otherwise an error names the rows.
+#'
+#' @export
+b_mToM3 <- function(b_m, bTable3) {
+
+  colExpect <- c("a", "b")
+  if (!all(colExpect %in% names(bTable3))) stop(
+    "bTable3 must have columns: ", paste(shQuote(colExpect), collapse = ", "))
+  tb <- as.data.frame(bTable3)
+  ab <- unique(tb[, colExpect, drop = FALSE])
+  if (nrow(ab) != 1) {
+    rowLabel <- if ("variety" %in% names(tb)) paste0("variety ", shQuote(tb$variety)) else
+      paste0("row ", seq_len(nrow(tb)))
+    stop("bTable3 must contain a single unique set of parameters (a, b); found ", nrow(ab),
+         " in ", paste(rowLabel, collapse = ", "))
+  }
+
+  out <- numeric(length(b_m))
+  out[is.na(b_m)] <- NA_real_
+  pos <- !is.na(b_m) & b_m > 0
+  out[pos] <- (b_m[pos] / ab$a) ^ (1 / ab$b)
+  out
+}
+
+#' Merchantable stemwood biomass from total stemwood biomass
+#'
+#' Numerical inverse of equations 2 and 3 of Boudewyn et al. (2007) given total stemwood: for each
+#' total stemwood biomass (merchantable, non-merchantable and sapling-sized trees,
+#' \eqn{b_m + b_n + b_s}, the stemwood [m3ToAGB()] builds from equations 1 to 3 before applying the
+#' stemwood proportions of equations 4 to 7), finds the stemwood biomass of merchantable trees
+#' \eqn{b_m} (equation 1) that yields it. Use [b_mToM3()] to turn \eqn{b_m} into volume.
+#'
+#' @details
+#' Total stemwood is not monotone in \eqn{b_m} everywhere: just above the value where the equation
+#' 2 cap stops binding it can fall as \eqn{b_m} rises, and without the lower limit on the factors
+#' it can do so at high \eqn{b_m}. One stem value then matches several \eqn{b_m}: `b_m` is the
+#' smallest, `b_mMax` the largest, and `ambiguous` is set.
+#'
+#' Method, as in [AGBtoM3()] but on \eqn{b_m}: the forward curve (equations 1 to 3 with `params`)
+#' is evaluated on a grid (0 to 1000 \eqn{T/ha} by 0.1, the exact upper end, and each local
+#' extremum refined with [stats::optimize()]); the running maximum gives the first crossing and the
+#' running maximum and minimum from the right the last crossing; bisection then locates each
+#' crossing to relative tolerance `tol` (absolute below 1 \eqn{T/ha}). The grid is extended by
+#' doubling above 1000 \eqn{T/ha} only when a stem value is not reached below it, up to `maxB_m`.
+#' Stem values above the largest total stemwood reached for \eqn{b_m} up to `maxB_m` give `NA`
+#' with a warning, as in [AGBtoM3()]. `b_mMax` is the largest value within the searched range.
+#'
+#' @inherit boudewynParamsM3 references
+#'
+#' @param stem `numeric` total stemwood biomass (\eqn{T/ha}).
+#' @param params `list` of parameter rows from [boudewynParamsM3()]; only `table4` and `table5`
+#'   are used.
+#' @inheritParams m3ToAGB
+#' @param tol `numeric` relative tolerance on \eqn{b_m} for the bisection.
+#' @param maxB_m `numeric` largest \eqn{b_m} searched (\eqn{T/ha}).
+#'
+#' @return `data.table`, one row per `stem`, in input order, with columns `stem` (the input);
+#'   `b_m` (smallest merchantable stemwood biomass, \eqn{T/ha}, whose total stemwood equals `stem`;
+#'   0 where `stem` is 0 or less; `NA` where `stem` is `NA` or not reached); `b_mMax` (the largest
+#'   such value; equal to `b_m` wherever the forward curve rises); `ambiguous` (`b_mMax` more than
+#'   0.5 \eqn{T/ha} above `b_m`; `FALSE` where `stem` is 0 or less, `NA` where `NA`).
+#'
+#' @export
+#' @importFrom data.table data.table
+#' @importFrom stats optimize
+b_mFromStem <- function(stem, params, factorLowerLimit = 1, tol = 1e-8, maxB_m = 1e5) {
+
+  stopifnot(is.numeric(tol), length(tol) == 1, tol > 0,
+            is.numeric(maxB_m), length(maxB_m) == 1, is.finite(maxB_m), maxB_m > 0)
+  .checkFactorLowerLimit(factorLowerLimit)
+  fwd <- function(bm) .stemFromB_m(bm, params, factorLowerLimit)
+
+  b_mMin <- b_mMax <- numeric(length(stem))
+  b_mMin[is.na(stem)] <- b_mMax[is.na(stem)] <- NA_real_
+  todo <- which(!is.na(stem) & stem > 0)
+
+  if (length(todo) > 0) {
+    target <- stem[todo]
+    upper <- min(1000, maxB_m)
+    repeat {
+      gv <- .b_mFromStemGrid(fwd, upper)
+      if (max(target) <= max(gv$f) || upper >= maxB_m) break
+      upper <- min(upper * 2, maxB_m)
+    }
+    g <- gv$g; f <- gv$f; n <- length(g)
+
+    tooBig <- target > max(f)
+    if (any(tooBig)) warning(sum(tooBig), " stem value(s) exceed the largest total stemwood reached ",
+                             "for b_m up to maxB_m (", maxB_m, " T/ha); b_m set to NA")
+
+    ok <- which(!tooBig)
+    if (length(ok) > 0) {
+      tg <- target[ok]
+
+      # see AGBtoM3(): ascending returns the smallest crossing in [lo, hi], descending the largest
+      bisect <- function(lo, hi, tt, ascending) {
+        for (iter in seq_len(200)) {
+          if (all(hi - lo <= tol * pmax(1, hi))) break
+          mid <- (lo + hi) / 2
+          reach <- fwd(mid) >= tt
+          if (ascending) { hi[reach] <- mid[reach]; lo[!reach] <- mid[!reach] }
+          else           { lo[reach] <- mid[reach]; hi[!reach] <- mid[!reach] }
+        }
+        if (ascending) hi else lo
+      }
+
+      i <- findInterval(tg, cummax(f), left.open = TRUE) + 1L
+      b_mMin[todo[ok]] <- bisect(g[i - 1L], g[i], tg, ascending = TRUE)
+
+      J <- findInterval(-tg, -rev(cummax(rev(f))))
+      bmx <- numeric(length(tg))
+      dn <- J < n
+      if (any(dn)) bmx[dn] <- bisect(g[J[dn]], g[J[dn] + 1L], tg[dn], ascending = FALSE)
+      if (any(!dn)) {
+        K <- findInterval(tg[!dn], rev(cummin(rev(f))), left.open = TRUE)
+        bmx[!dn] <- bisect(g[K], g[K + 1L], tg[!dn], ascending = TRUE)
+      }
+      b_mMax[todo[ok]] <- bmx
+    }
+    b_mMin[todo[tooBig]] <- b_mMax[todo[tooBig]] <- NA_real_
+  }
+
+  data.table(stem = stem, b_m = b_mMin, b_mMax = b_mMax, ambiguous = b_mMax - b_mMin > 0.5)
+}
+
+# Total stemwood of equations 1 to 3 (b_m + b_n + b_s) for given b_m; the vol argument of
+# nmfac() and sapfac() only feeds a range message, so b_m is passed (and messages suppressed).
+.stemFromB_m <- function(bm, params, factorLowerLimit) {
+  suppressMessages({
+    eq2 <- nmfac(bm, bm, bTable4 = params$table4, lowerLimit = factorLowerLimit)
+    eq3 <- sapfac(eq2, bm, bTable5 = params$table5, lowerLimit = factorLowerLimit)
+  })
+  unname(bm + eq2[, "b_n"] + eq3)
+}
+
+# b_m grid for b_mFromStem(): 0 to `upper` by 0.1, the exact upper end, and every local extremum
+# of the forward curve refined with optimize() (as .AGBtoM3grid()).
+.b_mFromStemGrid <- function(fwd, upper) {
+  g <- sort(unique(c(seq(0, upper, by = 0.1), upper)))
+  f <- fwd(g)
+  d <- sign(diff(f))
+  ext <- which(d[-1] != d[-length(d)] & d[-1] != 0 & d[-length(d)] != 0) + 1L
+  if (length(ext) > 0) {
+    xs <- vapply(ext, function(k) {
+      optimize(fwd, interval = g[c(k - 1L, k + 1L)], maximum = d[k - 1L] > 0, tol = 1e-9)[[1]]
+    }, numeric(1))
+    g <- sort(unique(c(g, xs)))
+    f <- fwd(g)
+  }
+  list(g = g, f = f)
+}
